@@ -202,7 +202,7 @@ body[data-mode="online"] #moves { flex: 1 0 80px; height: 80px; }
       <p id="nameErr" class="err" hidden></p>
       <div><label for="tcSel">Vaqt nazorati</label><select id="tcSel"></select></div>
       <div id="perkBox">
-        <div class="perk-head"><span>Argumentlar: o'yin boshida beriladigan ustunlik</span><b id="slotInfo"></b></div>
+        <div class="perk-head"><span>Artefaktlar: o'yin boshida beriladigan ustunlik</span><b id="slotInfo"></b></div>
         <div id="perkPick"></div>
       </div>
       <button class="primary" id="findBtn">Raqib qidirish</button>
@@ -998,8 +998,8 @@ function createOnline(cb) {
     stop() { run++; clearInterval(timer); net?.close(); net = null; peers = []; state = 'idle'; game = null; }
   };
 }
-/* Argumentlar (perks): o'yin boshida boshlang'ich pozitsiyani o'zgartiradi. Har bir o'yinchida MAX_SLOTS slot bor,
-   kuchliroq argument ko'proq slot egallaydi. Tasodifiy tanlovlar o'yin identifikatoriga bog'liq (deterministik),
+/* Artefaktlar (perks): o'yin boshida boshlang'ich pozitsiyani o'zgartiradi. Har bir o'yinchida MAX_SLOTS slot bor,
+   kuchliroq artefakt ko'proq slot egallaydi. Tasodifiy tanlovlar o'yin identifikatoriga bog'liq (deterministik),
    shuning uchun ikkala brauzer aynan bir xil pozitsiyani quradi. */
 const MAX_SLOTS = 3;
 const PERK_GROUPS = [
@@ -1839,7 +1839,7 @@ const online = createOnline({
 function renderPerkInfo() {
   const rows = [[settings.name || 'Siz', myPerks], [oppName, foePerks]].map(([who, ids]) => {
     const row = mkEl('div', null, 'perk-row');
-    row.append(mkEl('b', who + ':'), ids.length ? mkEl('span', ids.map(id => PERKS[id].name).join(', ')) : mkEl('span', 'argumentsiz', 'dim'));
+    row.append(mkEl('b', who + ':'), ids.length ? mkEl('span', ids.map(id => PERKS[id].name).join(', ')) : mkEl('span', 'artefaktsiz', 'dim'));
     return row;
   });
   $('perkInfo').replaceChildren(...rows);
@@ -1847,7 +1847,7 @@ function renderPerkInfo() {
   fillChips($('clockFoe').querySelector('.chips'), foePerks);
 }
 
-/* ---------- Argument tanlash ---------- */
+/* ---------- Artefakt tanlash ---------- */
 function renderPerkPicker() {
   const used = perkCost(settings.perks);
   $('slotInfo').textContent = `${used} / ${MAX_SLOTS} slot`;

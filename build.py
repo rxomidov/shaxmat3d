@@ -703,7 +703,7 @@ const online = createOnline({
 function renderPerkInfo() {
   const rows = [[settings.name || 'Siz', myPerks], [oppName, foePerks]].map(([who, ids]) => {
     const row = mkEl('div', null, 'perk-row');
-    row.append(mkEl('b', who + ':'), ids.length ? mkEl('span', ids.map(id => PERKS[id].name).join(', ')) : mkEl('span', 'argumentsiz', 'dim'));
+    row.append(mkEl('b', who + ':'), ids.length ? mkEl('span', ids.map(id => PERKS[id].name).join(', ')) : mkEl('span', 'artefaktsiz', 'dim'));
     return row;
   });
   $('perkInfo').replaceChildren(...rows);
@@ -711,7 +711,7 @@ function renderPerkInfo() {
   fillChips($('clockFoe').querySelector('.chips'), foePerks);
 }
 
-/* ---------- Argument tanlash ---------- */
+/* ---------- Artefakt tanlash ---------- */
 function renderPerkPicker() {
   const used = perkCost(settings.perks);
   $('slotInfo').textContent = `${used} / ${MAX_SLOTS} slot`;

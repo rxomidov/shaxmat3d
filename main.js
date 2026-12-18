@@ -1,5 +1,5 @@
-/* Argumentlar (perks): o'yin boshida boshlang'ich pozitsiyani o'zgartiradi. Har bir o'yinchida MAX_SLOTS slot bor,
-   kuchliroq argument ko'proq slot egallaydi. Tasodifiy tanlovlar o'yin identifikatoriga bog'liq (deterministik),
+/* Artefaktlar (perks): o'yin boshida boshlang'ich pozitsiyani o'zgartiradi. Har bir o'yinchida MAX_SLOTS slot bor,
+   kuchliroq artefakt ko'proq slot egallaydi. Tasodifiy tanlovlar o'yin identifikatoriga bog'liq (deterministik),
    shuning uchun ikkala brauzer aynan bir xil pozitsiyani quradi. */
 export const MAX_SLOTS = 3;
 export const PERK_GROUPS = [
