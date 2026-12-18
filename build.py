@@ -5,6 +5,7 @@ import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.j
 import { Chess } from 'https://cdn.jsdelivr.net/npm/chess.js@1.0.0/dist/esm/chess.js';
 import { MATERIALS, SHAPES, makePiece, woodTexture, marbleTexture } from './pieces.js';
 import { createOnline } from './net.js';
+import { PERKS, PERK_GROUPS, MAX_SLOTS, perkCost, cleanPerks, buildStart } from './perks.js';
 
 const $ = id => document.getElementById(id);
 const LEVEL_NAMES = ["Endigina boshlovchi", "Boshlovchi", "Havaskor", "Havaskor+", "O'rtacha", "O'rtacha+", "Kuchli", "Juda kuchli", "Ekspert", "Usta"];
@@ -31,7 +32,7 @@ const BOARDS = {
 };
 
 /* ---------- Saqlanadigan sozlamalar ---------- */
-const settings = { level: 3, human: 'w', board: 'walnut', material: 'wood', shape: 'classic', sound: true, top: false, name: '', tc: '10+0' };
+const settings = { level: 3, human: 'w', board: 'walnut', material: 'wood', shape: 'classic', sound: true, top: false, name: '', tc: '10+0', perks: [] };
 let savedMoves = [];
 try {
   const s = JSON.parse(localStorage.getItem('shaxmat3d') || 'null');
@@ -44,6 +45,7 @@ if (!BOARDS[settings.board]) settings.board = 'walnut';
 if (!MATERIALS[settings.material]) settings.material = 'wood';
 if (!tcKnown(settings.tc)) settings.tc = '10+0';
 settings.name = clean(settings.name, 16);
+settings.perks = cleanPerks(settings.perks);
 if (!SHAPES[settings.shape]) settings.shape = 'classic';
 
 const game = new Chess();
@@ -534,7 +536,7 @@ function showToggle() {
 }
 
 /* ---------- Soat ---------- */
-let clocks = { w: 0, b: 0 }, tcInc = 0, hasClock = false, lastTick = 0, clockTimer = 0, oppName = 'Raqib';
+let clocks = { w: 0, b: 0 }, tcInc = 0, hasClock = false, lastTick = 0, clockTimer = 0, oppName = 'Raqib', myPerks = [], foePerks = [];
 const clockRunning = () => hasClock && mode === 'online' && onlineResult === null && !game.isGameOver() && game.history().length >= 2;
 function fmtClock(ms) {
   const s = Math.max(0, ms) / 1000;
@@ -543,15 +545,17 @@ function fmtClock(ms) {
   return Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0');
 }
 function drawClocks() {
-  const show = mode === 'online' && hasClock;
+  const show = mode === 'online';
   $('clockMe').hidden = $('clockFoe').hidden = !show;
   if (!show) return;
-  const foe = onlineColor === 'w' ? 'b' : 'w', running = clockRunning();
-  for (const [el, color, who] of [[$('clockMe'), onlineColor, 'Siz'], [$('clockFoe'), foe, oppName]]) {
+  const foe = onlineColor === 'w' ? 'b' : 'w', running = clockRunning(), alive = onlineResult === null && !game.isGameOver();
+  for (const [el, color, who] of [[$('clockMe'), onlineColor, settings.name || 'Siz'], [$('clockFoe'), foe, oppName]]) {
+    const time = el.querySelector('b');
     el.querySelector('span').textContent = who;
-    el.querySelector('b').textContent = fmtClock(clocks[color]);
-    el.classList.toggle('active', running && game.turn() === color);
-    el.classList.toggle('low', clocks[color] < 20000);
+    time.hidden = !hasClock;
+    if (hasClock) time.textContent = fmtClock(clocks[color]);
+    el.classList.toggle('active', (hasClock ? running : alive) && game.turn() === color);
+    el.classList.toggle('low', hasClock && clocks[color] < 20000);
   }
 }
 function tickClock() {
@@ -604,6 +608,7 @@ function screen(next, view) {
   $('menu').hidden = !(next === 'menu' || next === 'search');
   for (const v of VIEWS) $('view-' + v).hidden = v !== view;
   $('settings').hidden = view !== 'settings';
+  $('menu').querySelector('.card').classList.toggle('wide', view === 'lobby');
   for (const id of ['result', 'promo', 'confirm']) $(id).hidden = true;
   controls.autoRotate = next === 'search' && !matchMedia('(prefers-reduced-motion: reduce)').matches;
   controls.autoRotateSpeed = .7;
@@ -626,6 +631,9 @@ function startAI(fresh) {
 
 /* ---------- Onlayn: ism, qidiruv, taklif ---------- */
 const mkEl = (tag, text, cls) => { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; };
+const chipEl = id => { const e = mkEl('em', PERKS[id].label, 'chip ' + PERKS[id].group); e.title = PERKS[id].name; return e; };
+const fillChips = (host, ids) => host.replaceChildren(...ids.map(chipEl));
+const chipsEl = ids => { const e = mkEl('span', null, 'chips'); fillChips(e, ids); return e; };
 const mkBtn = (text, fn, cls, off) => { const b = mkEl('button', text, cls); b.onclick = fn; b.disabled = !!off; return b; };
 let lobbySig = '';
 
@@ -643,14 +651,14 @@ function renderLobby(v) {
   $('invites').replaceChildren(...v.invites.map(i => {
     const li = mkEl('li', null, 'invite');
     const who = mkEl('span', null, 'pn');
-    who.append(mkEl('b', clean(i.name, 16)), mkEl('small', (tcKnown(i.tc) ? tcLabel(i.tc) : tcLabel('10+0')) + ' · taklif qildi'));
+    who.append(mkEl('b', clean(i.name, 16)), mkEl('small', (tcKnown(i.tc) ? tcLabel(i.tc) : tcLabel('10+0')) + ' · taklif qildi'), chipsEl(cleanPerks(i.pk)));
     li.append(who, mkBtn('Qabul', () => online.accept(i.id), 'primary'), mkBtn('Rad', () => online.decline(i.id)));
     return li;
   }));
   $('players').replaceChildren(...v.players.map(p => {
     const li = mkEl('li');
     const who = mkEl('span', null, 'pn');
-    who.append(mkEl('b', clean(p.name, 16)), mkEl('small', tcKnown(p.tc) ? tcLabel(p.tc) : ''));
+    who.append(mkEl('b', clean(p.name, 16)), mkEl('small', tcKnown(p.tc) ? tcLabel(p.tc) : ''), chipsEl(cleanPerks(p.pk)));
     li.append(who, mkBtn("O'ynash", () => online.invite(p.id), '', busy));
     return li;
   }));
@@ -658,13 +666,16 @@ function renderLobby(v) {
 
 const online = createOnline({
   onLobby: renderLobby,
-  onStart({ color, tc, oppName: name }) {
+  onStart({ id, color, tc, oppName: name, mine, theirs }) {
     onlineColor = color; onlineResult = null; oppName = clean(name, 16) || 'Raqib';
     const t = /^(\d+)\+(\d+)$/.exec(tcKnown(tc) ? tc : '10+0');
     hasClock = !!t && tcKnown(tc);
     tcInc = t ? +t[2] : 0;
     clocks = { w: t ? +t[1] * 60000 : 0, b: t ? +t[1] * 60000 : 0 };
-    screen('online'); game.reset();
+    myPerks = cleanPerks(mine); foePerks = cleanPerks(theirs);
+    screen('online');
+    try { game.load(buildStart(id, color === 'w' ? myPerks : foePerks, color === 'w' ? foePerks : myPerks)); } catch { game.reset(); }
+    renderPerkInfo();
     $('chatLog').replaceChildren(); chatUnread = 0; showToggle();
     buildBoard(); refresh(); resize();
     lastTick = performance.now();
@@ -689,6 +700,42 @@ const online = createOnline({
     drawMarks(); updateUI(); sound('end'); showResult();
   }
 });
+function renderPerkInfo() {
+  const rows = [[settings.name || 'Siz', myPerks], [oppName, foePerks]].map(([who, ids]) => {
+    const row = mkEl('div', null, 'perk-row');
+    row.append(mkEl('b', who + ':'), ids.length ? mkEl('span', ids.map(id => PERKS[id].name).join(', ')) : mkEl('span', 'argumentsiz', 'dim'));
+    return row;
+  });
+  $('perkInfo').replaceChildren(...rows);
+  fillChips($('clockMe').querySelector('.chips'), myPerks);
+  fillChips($('clockFoe').querySelector('.chips'), foePerks);
+}
+
+/* ---------- Argument tanlash ---------- */
+function renderPerkPicker() {
+  const used = perkCost(settings.perks);
+  $('slotInfo').textContent = `${used} / ${MAX_SLOTS} slot`;
+  const hasConvert = settings.perks.some(id => PERKS[id].group === 'convert');
+  $('perkPick').replaceChildren(...PERK_GROUPS.map(([group, title]) => {
+    const box = mkEl('div', null, 'perk-group'), grid = mkEl('div', null, 'perk-grid');
+    box.append(mkEl('span', title, 'label'), grid);
+    for (const [id, p] of Object.entries(PERKS)) {
+      if (p.group !== group) continue;
+      const on = settings.perks.includes(id);
+      const off = !on && (used + p.cost > MAX_SLOTS || (group === 'convert' && hasConvert));
+      const b = mkBtn(null, () => {
+        settings.perks = cleanPerks(on ? settings.perks.filter(x => x !== id) : [...settings.perks, id]);
+        save(); renderPerkPicker();
+      }, 'perk', off);
+      b.type = 'button';
+      b.setAttribute('aria-pressed', on);
+      b.append(mkEl('span', p.name), mkEl('span', '●'.repeat(p.cost), 'pips'));
+      grid.append(b);
+    }
+    return box;
+  }));
+}
+
 function searchFailed() {
   online.stop();
   $('searchTitle').textContent = "Onlayn o'yin ochilmadi";
@@ -702,6 +749,7 @@ function searchFailed() {
 function showNameForm() {
   screen('menu', 'lobby');
   $('nameInput').value = settings.name; $('tcSel').value = settings.tc; $('nameErr').hidden = true;
+  renderPerkPicker();
   $('nameInput').focus();
 }
 async function startSearch() {
@@ -713,7 +761,7 @@ async function startSearch() {
   $('cancelOffer').hidden = true;
   $('invites').replaceChildren(); $('players').replaceChildren();
   const id = screenId;
-  const ok = await online.start(settings.name, settings.tc);
+  const ok = await online.start(settings.name, settings.tc, settings.perks);
   if (!ok && id === screenId) searchFailed();
 }
 function submitName(e) {

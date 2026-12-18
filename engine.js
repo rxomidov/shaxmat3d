@@ -101,6 +101,26 @@ body[data-mode="online"] #moves { flex: 1 0 80px; height: 80px; }
 .clock.me { bottom: 12px; }
 .clock.active { box-shadow: 0 0 0 2px var(--accent); }
 .clock.low b { color: #ff7a6a; }
+.card.wide { width: 440px; }
+.perk-head { display: flex; justify-content: space-between; gap: 8px; margin-bottom: 8px; color: var(--muted); font-size: 12px; }
+.perk-head b { color: var(--accent); white-space: nowrap; }
+#perkPick { display: flex; flex-direction: column; gap: 10px; }
+.perk-group .label { margin-bottom: 4px; }
+.perk-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.card .perk { display: flex; justify-content: space-between; align-items: center; gap: 6px; text-align: left; padding: 7px 9px; font-size: 13px; }
+.pips { color: var(--accent); letter-spacing: 1px; font-size: 11px; white-space: nowrap; }
+.perk[aria-pressed="true"] .pips { color: var(--on-accent); }
+.chips { display: inline-flex; flex-wrap: wrap; gap: 3px; }
+.chips:empty { display: none; }
+.chip { font-style: normal; font-size: 11px; font-weight: 600; line-height: 1.5; padding: 0 6px; border-radius: 99px; background: var(--raise); border: 1px solid var(--line); white-space: nowrap; }
+.chip.add { color: #8fe3a8; border-color: #35704a; }
+.chip.remove { color: #ff9f90; border-color: #7a3b34; }
+.chip.convert { color: #98cbff; border-color: #35567a; }
+.clock { flex-wrap: wrap; max-width: 70%; }
+#perkInfo { margin-bottom: 10px; display: flex; flex-direction: column; gap: 4px; font-size: 12px; }
+.perk-row b { margin-right: 4px; }
+.perk-row .dim { color: var(--muted); }
+@media (max-width: 420px) { .perk-grid { grid-template-columns: 1fr; } }
 @media (max-width: 760px) {
   #hint { grid-column: span 2; }
   .app { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; }
@@ -122,6 +142,7 @@ body[data-mode="online"] #moves { flex: 1 0 80px; height: 80px; }
   aside.open .chat { display: flex; }
   .clock.foe { top: 52px; }
 }
+#findBtn { position: sticky; bottom: 0; box-shadow: 0 -10px 12px -4px rgba(33, 26, 23, .95); }
 </style>
 </head>
 <body>
@@ -130,8 +151,8 @@ body[data-mode="online"] #moves { flex: 1 0 80px; height: 80px; }
   <main class="stage">
     <div id="scene"></div>
     <div id="status" role="status">Yuklanmoqda…</div>
-    <div class="clock foe" id="clockFoe" hidden><span></span><b>0:00</b></div>
-    <div class="clock me" id="clockMe" hidden><span></span><b>0:00</b></div>
+    <div class="clock foe" id="clockFoe" hidden><span></span><span class="chips"></span><b>0:00</b></div>
+    <div class="clock me" id="clockMe" hidden><span></span><span class="chips"></span><b>0:00</b></div>
     <div id="loading">3D doska yuklanmoqda…<br>Internet aloqasi kerak.</div>
   </main>
   <aside id="panel">
@@ -149,7 +170,8 @@ body[data-mode="online"] #moves { flex: 1 0 80px; height: 80px; }
       <span class="label">Siz o'ynaydigan rang (yangi o'yin boshlanadi)</span>
       <div class="row"><button id="side-w">Oq</button><button id="side-b">Qora</button></div>
     </div>
-    <div class="online-only"><p id="onlineInfo"></p><button id="resign">Taslim bo'lish</button></div>
+    <div class="online-only"><p id="onlineInfo"></p>
+      <div id="perkInfo"></div><button id="resign">Taslim bo'lish</button></div>
     <button id="toggle" aria-expanded="false">Batafsil</button>
     <div class="captured extra">
       <div><span>Siz urdingiz</span><b id="capHuman">—</b></div>
@@ -179,6 +201,10 @@ body[data-mode="online"] #moves { flex: 1 0 80px; height: 80px; }
         <input type="text" id="nameInput" maxlength="16" autocomplete="nickname" spellcheck="false" placeholder="Masalan: Alisher"></div>
       <p id="nameErr" class="err" hidden></p>
       <div><label for="tcSel">Vaqt nazorati</label><select id="tcSel"></select></div>
+      <div id="perkBox">
+        <div class="perk-head"><span>Argumentlar: o'yin boshida beriladigan ustunlik</span><b id="slotInfo"></b></div>
+        <div id="perkPick"></div>
+      </div>
       <button class="primary" id="findBtn">Raqib qidirish</button>
       <button type="button" id="lobbyBack">Orqaga</button>
     </form>
@@ -824,7 +850,7 @@ function makePiece(type, color, shape, mats) {
    Presence maydonlari: n ism, tc vaqt nazorati, s qidiruv boshlangan vaqt, g taklif/o'yin,
    pl o'yin identifikatori, mv yurishlar, t soatlar, c chat, end tugash sababi, dec rad etilgan taklif. */
 
-const KEYS = ['n', 'tc', 's', 'g', 'pl', 'mv', 't', 'end', 'c', 'dec'];
+const KEYS = ['n', 'tc', 'pk', 's', 'g', 'pl', 'mv', 't', 'end', 'c', 'dec'];
 
 async function openTransport(onPeers, onDown) {
   if (window.claude?.use) {
@@ -867,7 +893,7 @@ async function openTransport(onPeers, onDown) {
        onChat(text), onEnd('resign'|'time'|'left'|'down') */
 function createOnline(cb) {
   let net = null, peers = [], state = 'idle', game = null, name = '', tc = '10+0', since = 0, offeredAt = 0, lostAt = 0;
-  let timer = 0, run = 0, notice = '', seen = 0, chatSeq = 0, chats = [];
+  let timer = 0, run = 0, notice = '', seen = 0, chatSeq = 0, chats = [], myPk = [];
   const dismissed = new Set();
   const rid = () => Math.random().toString(36).slice(2, 10);
   const isInvite = (p, me) => p.p.n && p.p.g && p.p.g.opp === me.id && !p.p.g.a && !p.p.pl && !dismissed.has(p.p.g.id);
@@ -875,7 +901,7 @@ function createOnline(cb) {
   function begin() {
     state = 'playing'; lostAt = 0; seen = 0; chatSeq = 0; chats = [];
     net.set({ s: null, pl: game.id, c: null });
-    cb.onStart({ color: game.color, tc: game.tc, oppName: game.oppName });
+    cb.onStart({ id: game.id, color: game.color, tc: game.tc, oppName: game.oppName, mine: game.myPk, theirs: game.oppPk });
   }
   function backToLobby(why) {
     state = 'lobby'; game = null; notice = why;
@@ -883,8 +909,8 @@ function createOnline(cb) {
     step();
   }
   function accept(p) {
-    game = { id: p.p.g.id, opp: p.id, oppName: p.p.n, color: p.p.g.hw ? 'b' : 'w', tc: p.p.g.tc };
-    net.set({ s: null, g: { id: game.id, opp: p.id, a: 1 } });
+    game = { id: p.p.g.id, opp: p.id, oppName: p.p.n, color: p.p.g.hw ? 'b' : 'w', tc: p.p.g.tc, myPk, oppPk: p.p.g.pk };
+    net.set({ s: null, g: { id: game.id, opp: p.id, a: 1, pk: myPk } });
     begin();
   }
   function readChat(opp) {
@@ -903,16 +929,16 @@ function createOnline(cb) {
     if (state === 'lobby' || state === 'offering') {
       if (state === 'offering') {
         const opp = others.find(p => p.id === game.opp);
-        if (opp?.p.g?.id === game.id && opp.p.g.a) return begin();
+        if (opp?.p.g?.id === game.id && opp.p.g.a) { game.oppPk = opp.p.g.pk; return begin(); }
         if (opp?.p.dec === game.id) return backToLobby('declined');
         if (!opp || (!opp.p.s && opp.p.g?.id !== game.id)) return backToLobby('gone');
         if (Date.now() - offeredAt > 30000) return backToLobby('timeout');
         /* ikkalasi bir vaqtda taklif yuborsa, id kichigining taklifi qoladi */
         if (isInvite(opp, me) && me.id > opp.id) return accept(opp);
       }
-      const players = others.filter(p => p.p.s && p.p.n && !p.p.g).map(p => ({ id: p.id, name: String(p.p.n), tc: String(p.p.tc || '') }))
+      const players = others.filter(p => p.p.s && p.p.n && !p.p.g).map(p => ({ id: p.id, name: String(p.p.n), tc: String(p.p.tc || ''), pk: p.p.pk }))
         .sort((a, b) => a.name.localeCompare(b.name));
-      const invites = others.filter(p => isInvite(p, me)).map(p => ({ id: p.p.g.id, name: String(p.p.n), tc: String(p.p.g.tc || '') }));
+      const invites = others.filter(p => isInvite(p, me)).map(p => ({ id: p.p.g.id, name: String(p.p.n), tc: String(p.p.g.tc || ''), pk: p.p.g.pk }));
       cb.onLobby({ players, invites, offering: state === 'offering' ? { name: game.oppName } : null, notice });
       return;
     }
@@ -933,14 +959,14 @@ function createOnline(cb) {
   }
 
   return {
-    async start(n, t) {
+    async start(n, t, pk) {
       this.stop();
       const mine = ++run;
       const transport = await openTransport(list => { peers = list; step(); }, () => { if (mine === run) { this.stop(); cb.onEnd('down'); } });
       if (mine !== run) { transport?.close(); return true; }
       if (!transport) return false;
-      net = transport; name = n; tc = t; since = Date.now(); notice = ''; state = 'lobby'; dismissed.clear();
-      net.set({ n: name, tc, s: since, g: null, pl: null, mv: null, t: null, end: null, c: null, dec: null });
+      net = transport; name = n; tc = t; myPk = Array.isArray(pk) ? pk : []; since = Date.now(); notice = ''; state = 'lobby'; dismissed.clear();
+      net.set({ n: name, tc, pk: myPk, s: since, g: null, pl: null, mv: null, t: null, end: null, c: null, dec: null });
       timer = setInterval(step, 1000);
       return true;
     },
@@ -948,9 +974,9 @@ function createOnline(cb) {
       const p = peers.find(x => x.id === peerId);
       if (state !== 'lobby' || !p) return;
       const hw = Math.random() < .5;
-      game = { id: rid(), opp: peerId, oppName: String(p.p.n), color: hw ? 'w' : 'b', tc: String(p.p.tc || tc) };
+      game = { id: rid(), opp: peerId, oppName: String(p.p.n), color: hw ? 'w' : 'b', tc: String(p.p.tc || tc), myPk };
       state = 'offering'; offeredAt = Date.now(); notice = '';
-      net.set({ s: null, g: { id: game.id, opp: peerId, hw, tc: game.tc } });
+      net.set({ s: null, g: { id: game.id, opp: peerId, hw, tc: game.tc, pk: myPk } });
       step();
     },
     accept(offerId) {
@@ -971,6 +997,150 @@ function createOnline(cb) {
     finish() { if (state === 'playing') state = 'over'; },
     stop() { run++; clearInterval(timer); net?.close(); net = null; peers = []; state = 'idle'; game = null; }
   };
+}
+/* Argumentlar (perks): o'yin boshida boshlang'ich pozitsiyani o'zgartiradi. Har bir o'yinchida MAX_SLOTS slot bor,
+   kuchliroq argument ko'proq slot egallaydi. Tasodifiy tanlovlar o'yin identifikatoriga bog'liq (deterministik),
+   shuning uchun ikkala brauzer aynan bir xil pozitsiyani quradi. */
+const MAX_SLOTS = 3;
+const PERK_GROUPS = [
+  ['add', "Qo'shish: 3-qatorga, tasodifiy katakka"],
+  ['remove', "Raqibdan olib tashlash: tasodifiy figura"],
+  ['convert', 'Almashtirish: faqat bittasini tanlash mumkin']
+];
+const PERKS = {
+  ap1: { group: 'add', cost: 1, label: '+♟', name: '+1 piyoda', add: ['p', 1] },
+  ap2: { group: 'add', cost: 2, label: '+♟♟', name: '+2 piyoda', add: ['p', 2] },
+  ap3: { group: 'add', cost: 3, label: '+♟♟♟', name: '+3 piyoda', add: ['p', 3] },
+  an: { group: 'add', cost: 2, label: '+♞', name: '+1 ot', add: ['n', 1] },
+  ab: { group: 'add', cost: 2, label: '+♝', name: '+1 fil', add: ['b', 1] },
+  ar: { group: 'add', cost: 3, label: '+♜', name: '+1 rux', add: ['r', 1] },
+  rp1: { group: 'remove', cost: 1, label: '−♟', name: 'Raqibdan 1 piyoda', take: ['p', 1] },
+  rp2: { group: 'remove', cost: 2, label: '−♟♟', name: 'Raqibdan 2 piyoda', take: ['p', 2] },
+  rp3: { group: 'remove', cost: 3, label: '−♟♟♟', name: 'Raqibdan 3 piyoda', take: ['p', 3] },
+  rn: { group: 'remove', cost: 2, label: '−♞', name: 'Raqibdan 1 ot', take: ['n', 1] },
+  rb: { group: 'remove', cost: 2, label: '−♝', name: 'Raqibdan 1 fil', take: ['b', 1] },
+  rr: { group: 'remove', cost: 3, label: '−♜', name: 'Raqibdan 1 rux', take: ['r', 1] },
+  bn: { group: 'convert', cost: 1, label: '♝→♞', name: '4 ta ot: fillar otga aylanadi' },
+  nb: { group: 'convert', cost: 1, label: '♞→♝', name: '4 ta fil: otlar filga aylanadi' },
+  nr: { group: 'convert', cost: 2, label: '♞→♜', name: 'Bitta ot ruxga aylanadi' },
+  pn: { group: 'convert', cost: 3, label: '♟→♞', name: 'Chetki piyodalar (a, h) otga aylanadi' },
+  rq: { group: 'convert', cost: 3, label: '♜→♛', name: 'Bitta rux farzinga aylanadi' }
+};
+const perkCost = ids => ids.reduce((s, id) => s + PERKS[id].cost, 0);
+
+/* Noma'lum, takroriy yoki ruxsat etilganidan ko'p tanlangan ro'yxat butunlay bekor qilinadi (ikkala tomonda bir xil) */
+function cleanPerks(list) {
+  if (!Array.isArray(list)) return [];
+  const ids = [...new Set(list.filter(id => typeof id === 'string' && Object.hasOwn(PERKS, id)))];
+  if (perkCost(ids) > MAX_SLOTS || ids.filter(id => PERKS[id].group === 'convert').length > 1) return [];
+  return Object.keys(PERKS).filter(id => ids.includes(id));
+}
+
+const STANDARD = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
+
+function rng(text) {
+  let h = 2166136261;
+  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 16777619);
+  let a = h >>> 0;
+  return () => {
+    a = (a + 0x6D2B79F5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function standardBoard() {
+  const back = 'RNBQKBNR';
+  return [[...back], Array(8).fill('P'), ...Array.from({ length: 4 }, () => Array(8).fill('')),
+    Array(8).fill('p'), [...back.toLowerCase()]];
+}
+const cased = (c, ch) => (c === 'w' ? ch.toUpperCase() : ch.toLowerCase());
+function find(b, piece) {
+  const out = [];
+  for (let r = 0; r < 8; r++) for (let f = 0; f < 8; f++) if (b[r][f] === piece) out.push([r, f]);
+  return out;
+}
+const pick = (list, rnd) => list[Math.floor(rnd() * list.length)];
+
+function convert(b, c, id, rnd) {
+  const P = ch => cased(c, ch);
+  const swap = (from, to) => { for (const [r, f] of find(b, P(from))) b[r][f] = P(to); };
+  if (id === 'bn') swap('b', 'n');
+  else if (id === 'nb') swap('n', 'b');
+  else if (id === 'pn') { for (const f of [0, 7]) if (b[c === 'w' ? 1 : 6][f] === P('p')) b[c === 'w' ? 1 : 6][f] = P('n'); }
+  else {
+    const [from, to] = id === 'rq' ? ['r', 'q'] : ['n', 'r'];
+    const list = find(b, P(from));
+    if (list.length) { const [r, f] = pick(list, rnd); b[r][f] = P(to); }
+  }
+}
+function take(b, c, kind, n, rnd) {
+  for (let i = 0; i < n; i++) {
+    const list = find(b, cased(c, kind));
+    if (!list.length) return;
+    const [r, f] = pick(list, rnd);
+    b[r][f] = '';
+  }
+}
+function add(b, c, kind, n, rnd) {
+  const r = c === 'w' ? 2 : 5;
+  for (let i = 0; i < n; i++) {
+    const free = [0, 1, 2, 3, 4, 5, 6, 7].filter(f => !b[r][f]);
+    if (free.length) b[r][pick(free, rnd)] = cased(c, kind);
+  }
+}
+
+const KNIGHT = [[1, 2], [2, 1], [-1, 2], [-2, 1], [1, -2], [2, -1], [-1, -2], [-2, -1]];
+const RAYS = [[1, 0, 'rq'], [-1, 0, 'rq'], [0, 1, 'rq'], [0, -1, 'rq'], [1, 1, 'bq'], [1, -1, 'bq'], [-1, 1, 'bq'], [-1, -1, 'bq']];
+function attacked(b, r, f, by) {
+  const at = (rr, ff) => (rr >= 0 && rr < 8 && ff >= 0 && ff < 8 ? b[rr][ff] : '');
+  const is = (ch, kinds) => ch && (ch === ch.toUpperCase() ? 'w' : 'b') === by && kinds.includes(ch.toLowerCase());
+  const pr = by === 'w' ? r - 1 : r + 1;
+  if (is(at(pr, f - 1), 'p') || is(at(pr, f + 1), 'p')) return true;
+  for (const [dr, df] of KNIGHT) if (is(at(r + dr, f + df), 'n')) return true;
+  for (let dr = -1; dr <= 1; dr++) for (let df = -1; df <= 1; df++) if ((dr || df) && is(at(r + dr, f + df), 'k')) return true;
+  for (const [dr, df, kinds] of RAYS) {
+    for (let rr = r + dr, ff = f + df; rr >= 0 && rr < 8 && ff >= 0 && ff < 8; rr += dr, ff += df) {
+      if (b[rr][ff]) { if (is(b[rr][ff], kinds)) return true; break; }
+    }
+  }
+  return false;
+}
+const safeKings = b => ['w', 'b'].every(c => {
+  const [k] = find(b, cased(c, 'k'));
+  return k && !attacked(b, k[0], k[1], c === 'w' ? 'b' : 'w');
+});
+
+function toFen(b) {
+  const rows = [];
+  for (let r = 7; r >= 0; r--) {
+    let s = '', empty = 0;
+    for (let f = 0; f < 8; f++) {
+      if (!b[r][f]) empty++;
+      else { if (empty) { s += empty; empty = 0; } s += b[r][f]; }
+    }
+    rows.push(s + (empty || ''));
+  }
+  let cs = '';
+  if (b[0][4] === 'K') { if (b[0][7] === 'R') cs += 'K'; if (b[0][0] === 'R') cs += 'Q'; }
+  if (b[7][4] === 'k') { if (b[7][7] === 'r') cs += 'k'; if (b[7][0] === 'r') cs += 'q'; }
+  return `${rows.join('/')} w ${cs || '-'} - 0 1`;
+}
+
+/* Boshlang'ich FEN. Birinchi yurish har doim oqniki. Pozitsiya noqonuniy chiqsa (masalan, shoh darrov shah ostida),
+   boshqa tasodifiy variant sinaladi; hech biri yaramasa, oddiy pozitsiya qaytariladi. */
+function buildStart(seed, perksWhite, perksBlack) {
+  const perks = { w: cleanPerks(perksWhite), b: cleanPerks(perksBlack) };
+  if (!perks.w.length && !perks.b.length) return STANDARD;
+  for (let attempt = 0; attempt < 60; attempt++) {
+    const rnd = rng(`${seed}:${attempt}`), b = standardBoard();
+    for (const c of ['w', 'b']) for (const id of perks[c]) if (PERKS[id].group === 'convert') convert(b, c, id, rnd);
+    for (const c of ['w', 'b']) for (const id of perks[c === 'w' ? 'b' : 'w']) if (PERKS[id].take) take(b, c, ...PERKS[id].take, rnd);
+    for (const c of ['w', 'b']) for (const id of perks[c]) if (PERKS[id].add) add(b, c, ...PERKS[id].add, rnd);
+    if (safeKings(b)) return toFen(b);
+  }
+  return STANDARD;
 }
 
 const $ = id => document.getElementById(id);
@@ -998,7 +1168,7 @@ const BOARDS = {
 };
 
 /* ---------- Saqlanadigan sozlamalar ---------- */
-const settings = { level: 3, human: 'w', board: 'walnut', material: 'wood', shape: 'classic', sound: true, top: false, name: '', tc: '10+0' };
+const settings = { level: 3, human: 'w', board: 'walnut', material: 'wood', shape: 'classic', sound: true, top: false, name: '', tc: '10+0', perks: [] };
 let savedMoves = [];
 try {
   const s = JSON.parse(localStorage.getItem('shaxmat3d') || 'null');
@@ -1011,6 +1181,7 @@ if (!BOARDS[settings.board]) settings.board = 'walnut';
 if (!MATERIALS[settings.material]) settings.material = 'wood';
 if (!tcKnown(settings.tc)) settings.tc = '10+0';
 settings.name = clean(settings.name, 16);
+settings.perks = cleanPerks(settings.perks);
 if (!SHAPES[settings.shape]) settings.shape = 'classic';
 
 const game = new Chess();
@@ -1501,7 +1672,7 @@ function showToggle() {
 }
 
 /* ---------- Soat ---------- */
-let clocks = { w: 0, b: 0 }, tcInc = 0, hasClock = false, lastTick = 0, clockTimer = 0, oppName = 'Raqib';
+let clocks = { w: 0, b: 0 }, tcInc = 0, hasClock = false, lastTick = 0, clockTimer = 0, oppName = 'Raqib', myPerks = [], foePerks = [];
 const clockRunning = () => hasClock && mode === 'online' && onlineResult === null && !game.isGameOver() && game.history().length >= 2;
 function fmtClock(ms) {
   const s = Math.max(0, ms) / 1000;
@@ -1510,15 +1681,17 @@ function fmtClock(ms) {
   return Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0');
 }
 function drawClocks() {
-  const show = mode === 'online' && hasClock;
+  const show = mode === 'online';
   $('clockMe').hidden = $('clockFoe').hidden = !show;
   if (!show) return;
-  const foe = onlineColor === 'w' ? 'b' : 'w', running = clockRunning();
-  for (const [el, color, who] of [[$('clockMe'), onlineColor, 'Siz'], [$('clockFoe'), foe, oppName]]) {
+  const foe = onlineColor === 'w' ? 'b' : 'w', running = clockRunning(), alive = onlineResult === null && !game.isGameOver();
+  for (const [el, color, who] of [[$('clockMe'), onlineColor, settings.name || 'Siz'], [$('clockFoe'), foe, oppName]]) {
+    const time = el.querySelector('b');
     el.querySelector('span').textContent = who;
-    el.querySelector('b').textContent = fmtClock(clocks[color]);
-    el.classList.toggle('active', running && game.turn() === color);
-    el.classList.toggle('low', clocks[color] < 20000);
+    time.hidden = !hasClock;
+    if (hasClock) time.textContent = fmtClock(clocks[color]);
+    el.classList.toggle('active', (hasClock ? running : alive) && game.turn() === color);
+    el.classList.toggle('low', hasClock && clocks[color] < 20000);
   }
 }
 function tickClock() {
@@ -1571,6 +1744,7 @@ function screen(next, view) {
   $('menu').hidden = !(next === 'menu' || next === 'search');
   for (const v of VIEWS) $('view-' + v).hidden = v !== view;
   $('settings').hidden = view !== 'settings';
+  $('menu').querySelector('.card').classList.toggle('wide', view === 'lobby');
   for (const id of ['result', 'promo', 'confirm']) $(id).hidden = true;
   controls.autoRotate = next === 'search' && !matchMedia('(prefers-reduced-motion: reduce)').matches;
   controls.autoRotateSpeed = .7;
@@ -1593,6 +1767,9 @@ function startAI(fresh) {
 
 /* ---------- Onlayn: ism, qidiruv, taklif ---------- */
 const mkEl = (tag, text, cls) => { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; };
+const chipEl = id => { const e = mkEl('em', PERKS[id].label, 'chip ' + PERKS[id].group); e.title = PERKS[id].name; return e; };
+const fillChips = (host, ids) => host.replaceChildren(...ids.map(chipEl));
+const chipsEl = ids => { const e = mkEl('span', null, 'chips'); fillChips(e, ids); return e; };
 const mkBtn = (text, fn, cls, off) => { const b = mkEl('button', text, cls); b.onclick = fn; b.disabled = !!off; return b; };
 let lobbySig = '';
 
@@ -1610,14 +1787,14 @@ function renderLobby(v) {
   $('invites').replaceChildren(...v.invites.map(i => {
     const li = mkEl('li', null, 'invite');
     const who = mkEl('span', null, 'pn');
-    who.append(mkEl('b', clean(i.name, 16)), mkEl('small', (tcKnown(i.tc) ? tcLabel(i.tc) : tcLabel('10+0')) + ' · taklif qildi'));
+    who.append(mkEl('b', clean(i.name, 16)), mkEl('small', (tcKnown(i.tc) ? tcLabel(i.tc) : tcLabel('10+0')) + ' · taklif qildi'), chipsEl(cleanPerks(i.pk)));
     li.append(who, mkBtn('Qabul', () => online.accept(i.id), 'primary'), mkBtn('Rad', () => online.decline(i.id)));
     return li;
   }));
   $('players').replaceChildren(...v.players.map(p => {
     const li = mkEl('li');
     const who = mkEl('span', null, 'pn');
-    who.append(mkEl('b', clean(p.name, 16)), mkEl('small', tcKnown(p.tc) ? tcLabel(p.tc) : ''));
+    who.append(mkEl('b', clean(p.name, 16)), mkEl('small', tcKnown(p.tc) ? tcLabel(p.tc) : ''), chipsEl(cleanPerks(p.pk)));
     li.append(who, mkBtn("O'ynash", () => online.invite(p.id), '', busy));
     return li;
   }));
@@ -1625,13 +1802,16 @@ function renderLobby(v) {
 
 const online = createOnline({
   onLobby: renderLobby,
-  onStart({ color, tc, oppName: name }) {
+  onStart({ id, color, tc, oppName: name, mine, theirs }) {
     onlineColor = color; onlineResult = null; oppName = clean(name, 16) || 'Raqib';
     const t = /^(\d+)\+(\d+)$/.exec(tcKnown(tc) ? tc : '10+0');
     hasClock = !!t && tcKnown(tc);
     tcInc = t ? +t[2] : 0;
     clocks = { w: t ? +t[1] * 60000 : 0, b: t ? +t[1] * 60000 : 0 };
-    screen('online'); game.reset();
+    myPerks = cleanPerks(mine); foePerks = cleanPerks(theirs);
+    screen('online');
+    try { game.load(buildStart(id, color === 'w' ? myPerks : foePerks, color === 'w' ? foePerks : myPerks)); } catch { game.reset(); }
+    renderPerkInfo();
     $('chatLog').replaceChildren(); chatUnread = 0; showToggle();
     buildBoard(); refresh(); resize();
     lastTick = performance.now();
@@ -1656,6 +1836,42 @@ const online = createOnline({
     drawMarks(); updateUI(); sound('end'); showResult();
   }
 });
+function renderPerkInfo() {
+  const rows = [[settings.name || 'Siz', myPerks], [oppName, foePerks]].map(([who, ids]) => {
+    const row = mkEl('div', null, 'perk-row');
+    row.append(mkEl('b', who + ':'), ids.length ? mkEl('span', ids.map(id => PERKS[id].name).join(', ')) : mkEl('span', 'argumentsiz', 'dim'));
+    return row;
+  });
+  $('perkInfo').replaceChildren(...rows);
+  fillChips($('clockMe').querySelector('.chips'), myPerks);
+  fillChips($('clockFoe').querySelector('.chips'), foePerks);
+}
+
+/* ---------- Argument tanlash ---------- */
+function renderPerkPicker() {
+  const used = perkCost(settings.perks);
+  $('slotInfo').textContent = `${used} / ${MAX_SLOTS} slot`;
+  const hasConvert = settings.perks.some(id => PERKS[id].group === 'convert');
+  $('perkPick').replaceChildren(...PERK_GROUPS.map(([group, title]) => {
+    const box = mkEl('div', null, 'perk-group'), grid = mkEl('div', null, 'perk-grid');
+    box.append(mkEl('span', title, 'label'), grid);
+    for (const [id, p] of Object.entries(PERKS)) {
+      if (p.group !== group) continue;
+      const on = settings.perks.includes(id);
+      const off = !on && (used + p.cost > MAX_SLOTS || (group === 'convert' && hasConvert));
+      const b = mkBtn(null, () => {
+        settings.perks = cleanPerks(on ? settings.perks.filter(x => x !== id) : [...settings.perks, id]);
+        save(); renderPerkPicker();
+      }, 'perk', off);
+      b.type = 'button';
+      b.setAttribute('aria-pressed', on);
+      b.append(mkEl('span', p.name), mkEl('span', '●'.repeat(p.cost), 'pips'));
+      grid.append(b);
+    }
+    return box;
+  }));
+}
+
 function searchFailed() {
   online.stop();
   $('searchTitle').textContent = "Onlayn o'yin ochilmadi";
@@ -1669,6 +1885,7 @@ function searchFailed() {
 function showNameForm() {
   screen('menu', 'lobby');
   $('nameInput').value = settings.name; $('tcSel').value = settings.tc; $('nameErr').hidden = true;
+  renderPerkPicker();
   $('nameInput').focus();
 }
 async function startSearch() {
@@ -1680,7 +1897,7 @@ async function startSearch() {
   $('cancelOffer').hidden = true;
   $('invites').replaceChildren(); $('players').replaceChildren();
   const id = screenId;
-  const ok = await online.start(settings.name, settings.tc);
+  const ok = await online.start(settings.name, settings.tc, settings.perks);
   if (!ok && id === screenId) searchFailed();
 }
 function submitName(e) {

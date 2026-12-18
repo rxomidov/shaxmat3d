@@ -1,399 +1,190 @@
-/* Shaxmat AI: alpha-beta, iterative deepening, quiescence, transposition table.
-   Web Worker sifatida ishlaydi (Node'da test qilish uchun ham eksport qilinadi). */
-'use strict';
-const EMPTY = 0, P = 1, N = 2, B = 3, R = 4, Q = 5, K = 6, WHITE = 0, BLACK = 8;
-const MATE = 30000, INF = 32000;
-const board = new Int8Array(128);
-let side = WHITE, castle = 0, ep = -1, half = 0, h1 = 0, h2 = 0;
-const kingSq = [0, 0];
-const stack = [], reps = [];
+/* Figuralar, teksturalar va material to'plamlari */
+import * as THREE from 'three';
 
-/* Zobrist (ikkita 32-bitli kalit) */
-let seed = 1070372;
-const rnd = () => { seed ^= seed << 13; seed ^= seed >>> 17; seed ^= seed << 5; return seed | 0; };
-const table = n => Int32Array.from({ length: n }, rnd);
-const Z1 = table(16 * 128), Z2 = table(16 * 128), ZC1 = table(16), ZC2 = table(16), ZE1 = table(128), ZE2 = table(128);
-const ZS1 = rnd(), ZS2 = rnd();
-
-const DIRS = { [N]: [-33, -31, -18, -14, 14, 18, 31, 33], [B]: [-17, -15, 15, 17], [R]: [-16, -1, 1, 16],
-  [Q]: [-17, -16, -15, -1, 1, 15, 16, 17], [K]: [-17, -16, -15, -1, 1, 15, 16, 17] };
-const CASTLE_MASK = new Int8Array(128).fill(15);
-CASTLE_MASK[0] = 13; CASTLE_MASK[4] = 12; CASTLE_MASK[7] = 14;
-CASTLE_MASK[112] = 7; CASTLE_MASK[116] = 3; CASTLE_MASK[119] = 11;
-
-/* Baholash: material + pozitsiya jadvallari (rank 8 yuqorida) */
-const VAL = [0, 100, 320, 335, 500, 950, 0];
-const PST = {
-  [P]: [0,0,0,0,0,0,0,0, 70,70,70,70,70,70,70,70, 15,20,30,40,40,30,20,15, 5,8,14,30,30,14,8,5,
-        0,2,8,24,24,8,2,0, 4,0,-4,6,6,-4,0,4, 4,8,8,-20,-20,8,8,4, 0,0,0,0,0,0,0,0],
-  [N]: [-50,-40,-30,-30,-30,-30,-40,-50, -40,-20,0,0,0,0,-20,-40, -30,0,12,18,18,12,0,-30, -30,5,18,24,24,18,5,-30,
-        -30,0,18,24,24,18,0,-30, -30,5,12,16,16,12,5,-30, -40,-20,0,5,5,0,-20,-40, -50,-30,-30,-30,-30,-30,-30,-50],
-  [B]: [-20,-10,-10,-10,-10,-10,-10,-20, -10,0,0,0,0,0,0,-10, -10,0,6,10,10,6,0,-10, -10,8,6,12,12,6,8,-10,
-        -10,0,12,12,12,12,0,-10, -10,10,10,10,10,10,10,-10, -10,12,0,4,4,0,12,-10, -20,-10,-14,-10,-10,-14,-10,-20],
-  [R]: [0,0,0,0,0,0,0,0, 10,15,15,15,15,15,15,10, -5,0,0,0,0,0,0,-5, -5,0,0,0,0,0,0,-5,
-        -5,0,0,0,0,0,0,-5, -5,0,0,0,0,0,0,-5, -5,0,0,0,0,0,0,-5, 0,0,2,8,8,4,0,0],
-  [Q]: [-20,-10,-10,-5,-5,-10,-10,-20, -10,0,0,0,0,0,0,-10, -10,0,5,5,5,5,0,-10, -5,0,5,5,5,5,0,-5,
-        0,0,5,5,5,5,0,-5, -10,5,5,5,5,5,0,-10, -10,0,5,0,0,0,0,-10, -20,-10,-10,-5,-5,-10,-10,-20],
-  [K]: [-30,-40,-40,-50,-50,-40,-40,-30, -30,-40,-40,-50,-50,-40,-40,-30, -30,-40,-40,-50,-50,-40,-40,-30, -30,-40,-40,-50,-50,-40,-40,-30,
-        -20,-30,-30,-40,-40,-30,-30,-20, -10,-20,-20,-20,-20,-20,-20,-10, 20,20,-5,-10,-10,-5,20,20, 20,32,12,-5,0,6,34,20]
-};
-const KING_END = [-50,-40,-30,-20,-20,-30,-40,-50, -30,-20,-10,0,0,-10,-20,-30, -30,-10,20,30,30,20,-10,-30, -30,-10,30,40,40,30,-10,-30,
-  -30,-10,30,40,40,30,-10,-30, -30,-10,20,30,30,20,-10,-30, -30,-30,0,0,0,0,-30,-30, -50,-30,-30,-30,-30,-30,-30,-50];
-const PASSED = [0, 10, 15, 25, 45, 75, 120, 0];
-
-function setFen(fen) {
-  const [rows, turn, cs, eps, hm] = fen.split(' ');
-  board.fill(0); stack.length = 0; h1 = 0; h2 = 0;
-  let sq = 112;
-  for (const c of rows) {
-    if (c === '/') sq = (sq & ~15) - 16;
-    else if (c >= '1' && c <= '8') sq += +c;
-    else {
-      const color = c === c.toUpperCase() ? WHITE : BLACK;
-      const t = 'pnbrqk'.indexOf(c.toLowerCase()) + 1;
-      board[sq] = t | color; h1 ^= Z1[(t | color) * 128 + sq]; h2 ^= Z2[(t | color) * 128 + sq];
-      if (t === K) kingSq[color >> 3] = sq;
-      sq++;
-    }
-  }
-  side = turn === 'w' ? WHITE : BLACK;
-  castle = (cs.includes('K') ? 1 : 0) | (cs.includes('Q') ? 2 : 0) | (cs.includes('k') ? 4 : 0) | (cs.includes('q') ? 8 : 0);
-  ep = eps && eps !== '-' ? (eps.charCodeAt(0) - 97) + 16 * (+eps[1] - 1) : -1;
-  half = +hm || 0;
-  h1 ^= ZC1[castle]; h2 ^= ZC2[castle];
-  if (ep >= 0) { h1 ^= ZE1[ep]; h2 ^= ZE2[ep]; }
-  if (side) { h1 ^= ZS1; h2 ^= ZS2; }
+/* ---------- Protsedural teksturalar ---------- */
+function canvasTex(size, draw) {
+  const c = document.createElement('canvas');
+  c.width = c.height = size;
+  draw(c.getContext('2d'), size);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.anisotropy = 8;
+  return t;
 }
+function seeded(s) { return () => (s = (s * 16807) % 2147483647) / 2147483647; }
 
-function attacked(sq, by) {
-  const pd = by === WHITE ? -16 : 16;
-  for (const d of [pd - 1, pd + 1]) if (!((sq + d) & 0x88) && board[sq + d] === (P | by)) return true;
-  for (const d of DIRS[N]) if (!((sq + d) & 0x88) && board[sq + d] === (N | by)) return true;
-  for (const d of DIRS[Q]) {
-    let t = sq + d, first = true;
-    const diag = d === 15 || d === 17 || d === -15 || d === -17;
-    while (!(t & 0x88)) {
-      const p = board[t];
-      if (p) {
-        if ((p & 8) === by) {
-          const k = p & 7;
-          if (k === Q || k === (diag ? B : R) || (first && k === K)) return true;
-        }
-        break;
-      }
-      t += d; first = false;
-    }
-  }
-  return false;
-}
-const inCheck = () => attacked(kingSq[side >> 3], side ^ 8);
-
-/* move = from | to<<7 | promo<<14 | flag<<17 ; flag: 1 en passant, 2 rokirovka, 3 ikki qadam */
-const mk = (f, t, promo = 0, flag = 0) => f | (t << 7) | (promo << 14) | (flag << 17);
-
-function generate(capturesOnly) {
-  const out = [], us = side, them = us ^ 8;
-  for (let sq = 0; sq < 120; sq++) {
-    if (sq & 0x88) { sq += 7; continue; }
-    const p = board[sq];
-    if (!p || (p & 8) !== us) continue;
-    const type = p & 7;
-    if (type === P) {
-      const up = us === WHITE ? 16 : -16, startRank = us === WHITE ? 1 : 6, lastRank = us === WHITE ? 7 : 0;
-      const push = to => {
-        if ((to >> 4) === lastRank) for (const pr of [Q, N, R, B]) out.push(mk(sq, to, pr));
-        else out.push(mk(sq, to));
-      };
-      const one = sq + up;
-      if (!(one & 0x88) && !board[one] && (!capturesOnly || (one >> 4) === lastRank)) {
-        push(one);
-        if ((sq >> 4) === startRank && !board[one + up]) out.push(mk(sq, one + up, 0, 3));
-      }
-      for (const to of [one - 1, one + 1]) {
-        if (to & 0x88) continue;
-        if (board[to] && (board[to] & 8) === them) push(to);
-        else if (to === ep) out.push(mk(sq, to, 0, 1));
-      }
-      continue;
-    }
-    const slide = type === B || type === R || type === Q;
-    for (const d of DIRS[type]) {
-      let to = sq + d;
-      while (!(to & 0x88)) {
-        const q = board[to];
-        if (!q) { if (!capturesOnly) out.push(mk(sq, to)); }
-        else { if ((q & 8) === them) out.push(mk(sq, to)); break; }
-        if (!slide) break;
-        to += d;
+export function woodTexture(base, grain, seed = 7, size = 512) {
+  return canvasTex(size, (g, n) => {
+    const r = seeded(seed);
+    g.fillStyle = base; g.fillRect(0, 0, n, n);
+    g.strokeStyle = grain;
+    for (let i = 0; i < 160; i++) {
+      const x = r() * n, amp = 2 + r() * 9, f = 1 + (r() * 2 | 0), ph = r() * 6.28;
+      g.globalAlpha = 0.06 + r() * 0.22; g.lineWidth = 0.5 + r() * 3.5;
+      for (const off of [-n, 0, n]) {
+        g.beginPath();
+        for (let y = 0; y <= n; y += 16) g.lineTo(x + off + Math.sin(y / n * 6.283 * f + ph) * amp, y);
+        g.stroke();
       }
     }
-    if (type === K && !capturesOnly) {
-      const base = us === WHITE ? 0 : 112, ks = us === WHITE ? 1 : 4, qs = us === WHITE ? 2 : 8;
-      if (sq === base + 4 && (castle & (ks | qs)) && !attacked(sq, them)) {
-        if ((castle & ks) && !board[base + 5] && !board[base + 6] && board[base + 7] === (R | us) && !attacked(base + 5, them))
-          out.push(mk(sq, base + 6, 0, 2));
-        if ((castle & qs) && !board[base + 3] && !board[base + 2] && !board[base + 1] && board[base] === (R | us) && !attacked(base + 3, them))
-          out.push(mk(sq, base + 2, 0, 2));
-      }
-    }
-  }
-  return out;
-}
-
-function toggle(p, sq) { h1 ^= Z1[p * 128 + sq]; h2 ^= Z2[p * 128 + sq]; }
-
-/* Yurishni bajaradi; shoh urilib qolsa false qaytaradi (yurish bekor qilinadi) */
-function make(m) {
-  const from = m & 127, to = (m >> 7) & 127, promo = (m >> 14) & 7, flag = m >> 17;
-  const p = board[from], us = side;
-  const capSq = flag === 1 ? to + (us === WHITE ? -16 : 16) : to;
-  const cap = board[capSq];
-  stack.push({ m, cap, capSq, castle, ep, half, h1, h2 });
-  reps.push(h1);
-  if (cap) { toggle(cap, capSq); board[capSq] = 0; }
-  const np = promo ? promo | us : p;
-  toggle(p, from); toggle(np, to); board[from] = 0; board[to] = np;
-  if ((p & 7) === K) kingSq[us >> 3] = to;
-  if (flag === 2) {
-    const rf = to > from ? from + 3 : from - 4, rt = to > from ? from + 1 : from - 1;
-    const r = board[rf]; toggle(r, rf); toggle(r, rt); board[rt] = r; board[rf] = 0;
-  }
-  if (ep >= 0) { h1 ^= ZE1[ep]; h2 ^= ZE2[ep]; }
-  ep = flag === 3 ? (from + to) >> 1 : -1;
-  if (ep >= 0) { h1 ^= ZE1[ep]; h2 ^= ZE2[ep]; }
-  h1 ^= ZC1[castle]; h2 ^= ZC2[castle];
-  castle &= CASTLE_MASK[from] & CASTLE_MASK[to];
-  h1 ^= ZC1[castle]; h2 ^= ZC2[castle];
-  half = (cap || (p & 7) === P) ? 0 : half + 1;
-  side ^= 8; h1 ^= ZS1; h2 ^= ZS2;
-  if (attacked(kingSq[us >> 3], side)) { unmake(); return false; }
-  return true;
-}
-
-function unmake() {
-  const s = stack.pop(); reps.pop();
-  const from = s.m & 127, to = (s.m >> 7) & 127, promo = (s.m >> 14) & 7, flag = s.m >> 17;
-  side ^= 8;
-  const p = promo ? P | side : board[to];
-  board[from] = p; board[to] = 0;
-  if (s.cap) board[s.capSq] = s.cap;
-  if ((p & 7) === K) kingSq[side >> 3] = from;
-  if (flag === 2) {
-    const rf = to > from ? from + 3 : from - 4, rt = to > from ? from + 1 : from - 1;
-    board[rf] = board[rt]; board[rt] = 0;
-  }
-  castle = s.castle; ep = s.ep; half = s.half; h1 = s.h1; h2 = s.h2;
-}
-
-function evaluate() {
-  let mg = 0, eg = 0, phase = 0;
-  const bishops = [0, 0], pawns = [[], []], rooks = [[], []];
-  const files = [new Int8Array(10), new Int8Array(10)];
-  for (let sq = 0; sq < 120; sq++) {
-    if (sq & 0x88) { sq += 7; continue; }
-    const p = board[sq];
-    if (!p) continue;
-    const t = p & 7, c = p >> 3, sign = c ? -1 : 1, file = sq & 7, rank = sq >> 4;
-    const i = (c ? rank : 7 - rank) * 8 + file;
-    if (t === K) { mg += sign * PST[K][i]; eg += sign * KING_END[i]; continue; }
-    const v = VAL[t] + PST[t][i];
-    mg += sign * v; eg += sign * v;
-    phase += t === N || t === B ? 1 : t === R ? 2 : t === Q ? 4 : 0;
-    if (t === B) bishops[c]++;
-    if (t === P) { pawns[c].push(sq); files[c][file + 1]++; }
-    if (t === R) rooks[c].push(file);
-  }
-  for (let c = 0; c < 2; c++) {
-    const sign = c ? -1 : 1;
-    let both = bishops[c] >= 2 ? 35 : 0;
-    for (const f of rooks[c]) if (!files[c][f + 1]) both += files[c ^ 1][f + 1] ? 12 : 25;
-    let endOnly = 0;
-    for (const sq of pawns[c]) {
-      const f = (sq & 7) + 1, r = sq >> 4;
-      if (files[c][f] > 1) both -= 10;
-      if (!files[c][f - 1] && !files[c][f + 1]) both -= 12;
-      let passed = true;
-      for (const o of pawns[c ^ 1]) if (Math.abs((o & 7) + 1 - f) <= 1 && (c ? (o >> 4) < r : (o >> 4) > r)) { passed = false; break; }
-      if (passed) { const a = PASSED[c ? 7 - r : r]; both += a >> 1; endOnly += a >> 1; }
-    }
-    /* shoh oldidagi piyoda qalqoni */
-    const k = kingSq[c], up = c ? -16 : 16;
-    let shield = 0;
-    for (const d of [-1, 0, 1]) { const s = k + up + d; if (!(s & 0x88) && board[s] === (P | (c << 3))) shield += 12; }
-    mg += sign * (both + shield); eg += sign * (both + endOnly);
-  }
-  phase = Math.min(phase, 24);
-  /* yutuq ustunligida raqib shohini chetga surish */
-  if (phase <= 8 && Math.abs(eg) > 250) {
-    const strong = eg > 0 ? 0 : 1, a = kingSq[strong], b = kingSq[strong ^ 1];
-    const bf = b & 7, br = b >> 4;
-    const edge = Math.max(3 - bf, bf - 4) + Math.max(3 - br, br - 4);
-    const dist = Math.abs((a & 7) - bf) + Math.abs((a >> 4) - br);
-    eg += (strong ? -1 : 1) * (edge * 12 + (14 - dist) * 5);
-  }
-  const score = ((mg * phase + eg * (24 - phase)) / 24) | 0;
-  return (side ? -score : score) + 8;
-}
-
-const tt = new Map();
-let nodes = 0, deadline = 0, stopped = false;
-const killers = [], history = new Int32Array(128 * 128);
-
-function order(moves, ttMove, ply) {
-  const scores = moves.map(m => {
-    if (m === ttMove) return 1e9;
-    const to = (m >> 7) & 127, cap = (m >> 17) === 1 ? P : board[to] & 7, promo = (m >> 14) & 7;
-    if (cap) return 1e7 + VAL[cap] * 10 - VAL[board[m & 127] & 7];
-    if (promo === Q) return 9e6;
-    if (killers[ply] && killers[ply].includes(m)) return 8e6;
-    return history[(m & 127) * 128 + to];
+    g.globalAlpha = 1;
   });
-  return moves.map((m, i) => i).sort((a, b) => scores[b] - scores[a]).map(i => moves[i]);
 }
 
-function checkTime() { if ((++nodes & 2047) === 0 && Date.now() > deadline) stopped = true; }
-
-function quiesce(alpha, beta, ply) {
-  checkTime();
-  const stand = evaluate();
-  if (stand >= beta || ply > 40) return stand;
-  if (stand > alpha) alpha = stand;
-  let best = stand;
-  for (const m of order(generate(true), 0, ply)) {
-    const cap = board[(m >> 7) & 127] & 7;
-    if (cap && !((m >> 14) & 7) && stand + VAL[cap] + 180 < alpha) continue;
-    if (!make(m)) continue;
-    const s = -quiesce(-beta, -alpha, ply + 1);
-    unmake();
-    if (stopped) return best;
-    if (s > best) best = s;
-    if (s > alpha) { alpha = s; if (s >= beta) break; }
-  }
-  return best;
-}
-
-function search(depth, alpha, beta, ply, canNull) {
-  checkTime();
-  if (stopped) return 0;
-  if (ply) {
-    if (half >= 100) return 0;
-    for (let i = reps.length - 2, n = half; i >= 0 && n >= 2; i -= 2, n -= 2) if (reps[i] === h1) return 0;
-  }
-  const check = inCheck();
-  if (check) depth++;
-  if (depth <= 0) return quiesce(alpha, beta, ply);
-  const key = (h1 >>> 0) * 2097152 + (h2 >>> 11);
-  const e = tt.get(key);
-  if (e && ply && e.depth >= depth) {
-    let s = e.score;
-    if (s > MATE - 500) s -= ply; else if (s < -MATE + 500) s += ply;
-    if (e.flag === 0 || (e.flag === 1 && s >= beta) || (e.flag === 2 && s <= alpha)) return s;
-  }
-  if (canNull && !check && depth >= 3 && ply && beta < MATE - 500 && hasPieces() && evaluate() >= beta) {
-    const oldEp = ep, o1 = h1, o2 = h2, oh = half;
-    if (ep >= 0) { h1 ^= ZE1[ep]; h2 ^= ZE2[ep]; ep = -1; }
-    side ^= 8; h1 ^= ZS1; h2 ^= ZS2; half = 0;
-    const s = -search(depth - 3, -beta, -beta + 1, ply + 1, false);
-    side ^= 8; ep = oldEp; h1 = o1; h2 = o2; half = oh;
-    if (s >= beta && !stopped) return beta;
-  }
-  let best = -INF, bestMove = 0, legal = 0;
-  const a0 = alpha;
-  for (const m of order(generate(false), e ? e.move : 0, ply)) {
-    const quiet = !board[(m >> 7) & 127] && !((m >> 14) & 7) && (m >> 17) !== 1;
-    if (!make(m)) continue;
-    legal++;
-    let s;
-    if (legal === 1) s = -search(depth - 1, -beta, -alpha, ply + 1, true);
-    else {
-      const red = depth >= 3 && legal > 4 && quiet && !check ? (legal > 12 ? 2 : 1) : 0;
-      s = -search(depth - 1 - red, -alpha - 1, -alpha, ply + 1, true);
-      if (s > alpha && (red || s < beta)) s = -search(depth - 1, -beta, -alpha, ply + 1, true);
+export function marbleTexture(base, vein, seed = 11, size = 512) {
+  return canvasTex(size, (g, n) => {
+    const r = seeded(seed);
+    g.fillStyle = base; g.fillRect(0, 0, n, n);
+    for (let i = 0; i < 90; i++) {
+      const x = r() * n, y = r() * n, rad = 20 + r() * 90;
+      const gr = g.createRadialGradient(x, y, 0, x, y, rad);
+      gr.addColorStop(0, vein); gr.addColorStop(1, 'rgba(0,0,0,0)');
+      g.globalAlpha = 0.07; g.fillStyle = gr; g.fillRect(x - rad, y - rad, rad * 2, rad * 2);
     }
-    unmake();
-    if (stopped) return 0;
-    if (s > best) { best = s; bestMove = m; }
-    if (s > alpha) alpha = s;
-    if (alpha >= beta) {
-      if (quiet) {
-        (killers[ply] ||= []).unshift(m); killers[ply].length = Math.min(killers[ply].length, 2);
-        history[(m & 127) * 128 + ((m >> 7) & 127)] += depth * depth;
+    g.strokeStyle = vein;
+    for (let i = 0; i < 26; i++) {
+      let x = r() * n, y = r() * n, a = r() * 6.28;
+      g.globalAlpha = 0.12 + r() * 0.35; g.lineWidth = 0.4 + r() * 1.8;
+      g.beginPath(); g.moveTo(x, y);
+      for (let s = 0; s < 40; s++) { a += (r() - 0.5) * 0.9; x += Math.cos(a) * 9; y += Math.sin(a) * 9; g.lineTo(x, y); }
+      g.stroke();
+    }
+    g.globalAlpha = 1;
+  });
+}
+
+/* ---------- Figura materiallari ---------- */
+const phys = o => new THREE.MeshPhysicalMaterial(o);
+export const MATERIALS = {
+  wood: { name: "Yog'och", make: () => [
+    phys({ map: woodTexture('#e9c68d', '#a8753c', 3), roughness: 0.34, clearcoat: 0.7, clearcoatRoughness: 0.25 }),
+    phys({ map: woodTexture('#6a3a21', '#2a1208', 5), roughness: 0.32, clearcoat: 0.8, clearcoatRoughness: 0.2 })] },
+  marble: { name: 'Marmar', make: () => [
+    phys({ map: marbleTexture('#eeeae1', '#8d8a86', 21), roughness: 0.18, clearcoat: 1 }),
+    phys({ map: marbleTexture('#23262b', '#aeb6bd', 33), roughness: 0.18, clearcoat: 1 })] },
+  metal: { name: 'Oltin va kumush', make: () => [
+    phys({ color: 0xe6e9ee, metalness: 1, roughness: 0.22 }),
+    phys({ color: 0xd9a441, metalness: 1, roughness: 0.25 })] },
+  glass: { name: 'Shisha', make: () => [
+    phys({ color: 0xdff6ff, roughness: 0.04, metalness: 0.1, transparent: true, opacity: 0.58, clearcoat: 1, envMapIntensity: 2 }),
+    phys({ color: 0x1d6fa8, roughness: 0.04, metalness: 0.2, transparent: true, opacity: 0.82, clearcoat: 1, envMapIntensity: 1.6 })] },
+  lacquer: { name: 'Fil suyagi va qizil lak', make: () => [
+    phys({ color: 0xf3ead3, roughness: 0.25, clearcoat: 1, clearcoatRoughness: 0.1 }),
+    phys({ color: 0x8e1722, roughness: 0.22, clearcoat: 1, clearcoatRoughness: 0.08 })] }
+};
+
+/* ---------- Figura shakllari ---------- */
+export const SHAPES = { classic: 'Klassik (Staunton)', modern: 'Zamonaviy', crystal: 'Kristall (qirrali)' };
+
+/* Profil nuqtalari [radius, balandlik]; takrorlangan nuqta o'tkir qirra beradi */
+function lathe(pts, seg) {
+  const v = [];
+  pts.forEach(([x, y], i) => {
+    v.push(new THREE.Vector2(x, y));
+    if (i > 0 && i < pts.length - 1) {
+      const [ax, ay] = pts[i - 1], [bx, by] = pts[i + 1];
+      const d = Math.atan2(y - ay, x - ax) - Math.atan2(by - y, bx - x);
+      if (Math.abs(Math.atan2(Math.sin(d), Math.cos(d))) > 0.7) v.push(new THREE.Vector2(x, y));
+    }
+  });
+  return new THREE.LatheGeometry(v, seg);
+}
+const BASE = r => [[0, 0], [r, 0], [r, .07], [r * .93, .1], [r * .97, .14], [r * .88, .18], [r * .7, .2]];
+const at = (g, x, y, z) => { g.translate(x, y, z); return g; };
+const ball = (r, y, seg) => at(new THREE.SphereGeometry(r, seg, Math.max(6, seg >> 1)), 0, y, 0);
+const box = (w, h, d, x, y, z) => at(new THREE.BoxGeometry(w, h, d), x, y, z);
+
+function horseHead(angular) {
+  const s = new THREE.Shape();
+  s.moveTo(-.22, 0);
+  if (angular) {
+    [[.2, 0], [.14, .2], [.08, .3], [.34, .26], [.4, .36], [.15, .62], [.04, .8], [-.04, .66], [-.2, .54], [-.27, .3]]
+      .forEach(([x, y]) => s.lineTo(x, y));
+  } else {
+    s.lineTo(.2, 0);
+    s.bezierCurveTo(.21, .13, .11, .2, .08, .31);
+    s.bezierCurveTo(.16, .34, .23, .27, .33, .24);
+    s.quadraticCurveTo(.42, .25, .40, .36);
+    s.bezierCurveTo(.34, .47, .24, .55, .15, .64);
+    s.lineTo(.07, .7); s.lineTo(.03, .83); s.lineTo(-.05, .69);
+    s.bezierCurveTo(-.2, .63, -.3, .47, -.29, .3);
+    s.bezierCurveTo(-.29, .17, -.27, .09, -.22, 0);
+  }
+  const g = new THREE.ExtrudeGeometry(s, { depth: .14, bevelEnabled: true, bevelThickness: .075, bevelSize: .045,
+    bevelSegments: angular ? 1 : 5, curveSegments: angular ? 1 : 16 });
+  g.translate(0, 0, -.07);
+  return g;
+}
+
+function classicParts(type, seg, angular) {
+  switch (type) {
+    case 'p': return [lathe([...BASE(.31), [.19, .26], [.12, .4], [.1, .52], [.19, .55], [.19, .59], [.09, .62], [0, .62]], seg), ball(.165, .75, seg)];
+    case 'r': {
+      const parts = [lathe([...BASE(.35), [.25, .27], [.2, .45], [.19, .65], [.26, .7], [.27, .74], [.27, .86], [.18, .86], [.18, .81], [0, .81]], seg)];
+      for (let i = 0; i < 6; i++) {
+        const sh = new THREE.Shape(), a0 = i * Math.PI / 3, a1 = a0 + Math.PI / 5;
+        sh.absarc(0, 0, .27, a0, a1, false);
+        sh.absarc(0, 0, .18, a1, a0, true);
+        const m = new THREE.ExtrudeGeometry(sh, { depth: .11, bevelEnabled: false, curveSegments: 6 });
+        m.rotateX(-Math.PI / 2);
+        parts.push(at(m, 0, .855, 0));
       }
-      break;
+      return parts;
     }
-  }
-  if (!legal) return check ? -MATE + ply : 0;
-  let store = best;
-  if (store > MATE - 500) store += ply; else if (store < -MATE + 500) store -= ply;
-  if (tt.size > 600000) tt.clear();
-  tt.set(key, { depth, score: store, move: bestMove, flag: best <= a0 ? 2 : best >= beta ? 1 : 0 });
-  return best;
-}
-
-function hasPieces() {
-  for (let s = 0; s < 120; s++) { const p = board[s]; if (!(s & 0x88) && p && (p & 8) === side && (p & 7) > P && (p & 7) < K) return true; }
-  return false;
-}
-
-/* Daraja sozlamalari: chuqurlik, vaqt (ms), shovqin (santipiyoda), tasodifiy yurish ehtimoli */
-const LEVELS = [
-  { depth: 1, time: 200, noise: 250, random: 0.35 }, { depth: 1, time: 250, noise: 160, random: 0.18 },
-  { depth: 2, time: 300, noise: 120, random: 0.08 }, { depth: 2, time: 400, noise: 60, random: 0.03 },
-  { depth: 3, time: 600, noise: 40, random: 0 }, { depth: 4, time: 900, noise: 20, random: 0 },
-  { depth: 5, time: 1500, noise: 8, random: 0 }, { depth: 7, time: 2500, noise: 0, random: 0 },
-  { depth: 10, time: 4000, noise: 0, random: 0 }, { depth: 32, time: 7000, noise: 0, random: 0 }
-];
-
-function think(fen, previous, level) {
-  const cfg = LEVELS[Math.max(1, Math.min(10, level)) - 1];
-  reps.length = 0;
-  for (const f of previous || []) { setFen(f); reps.push(h1); }
-  setFen(fen);
-  tt.clear(); history.fill(0); killers.length = 0; nodes = 0; stopped = false;
-  const root = generate(false).filter(m => { if (!make(m)) return false; unmake(); return true; });
-  if (!root.length) return null;
-  if (Math.random() < cfg.random) return { move: root[(Math.random() * root.length) | 0], depth: 0 };
-  deadline = Date.now() + cfg.time;
-  let ranked = root.map(m => ({ m, s: 0 })), reached = 0;
-  const exact = cfg.noise > 0; /* shovqinli darajalarda har bir yurishning aniq bahosi kerak */
-  for (let d = 1; d <= cfg.depth; d++) {
-    const cur = [];
-    let alpha = -INF;
-    for (const { m } of ranked) {
-      make(m);
-      let s;
-      if (exact || !cur.length) s = -search(d - 1, -INF, exact ? INF : -alpha, 1, true);
-      else {
-        s = -search(d - 1, -alpha - 1, -alpha, 1, true);
-        if (s > alpha) s = -search(d - 1, -INF, -alpha, 1, true);
-        else s = -INF; /* eng yaxshisidan yomon */
+    case 'n': return [lathe([...BASE(.34), [.26, .24], [.25, .29], [0, .29]], seg), at(horseHead(angular), -.02, .28, 0)];
+    case 'b': return [lathe([...BASE(.33), [.2, .28], [.11, .5], [.1, .68], [.2, .72], [.2, .76], [.11, .79],
+      [.15, .86], [.18, .95], [.15, 1.06], [.08, 1.15], [0, 1.18]], seg), ball(.065, 1.22, seg)];
+    case 'q': {
+      const parts = [lathe([...BASE(.38), [.24, .3], [.13, .6], [.11, .92], [.23, .96], [.23, 1], [.13, 1.03], [.15, 1.12],
+        [.24, 1.32], [.19, 1.32], [.12, 1.27], [0, 1.27]], seg), ball(.11, 1.31, seg), ball(.055, 1.45, seg)];
+      for (let i = 0; i < 9; i++) {
+        const a = i / 9 * Math.PI * 2;
+        parts.push(at(new THREE.SphereGeometry(.042, 10, 8), Math.cos(a) * .215, 1.34, Math.sin(a) * .215));
       }
-      unmake();
-      if (stopped) break;
-      cur.push({ m, s });
-      if (s > alpha) alpha = s;
+      return parts;
     }
-    if (stopped) break;
-    ranked = cur.sort((a, b) => b.s - a.s); reached = d;
-    if (Math.abs(ranked[0].s) > MATE - 100) break;
-    if (Date.now() > deadline - cfg.time * 0.4) break;
+    case 'k': return [lathe([...BASE(.39), [.25, .3], [.15, .62], [.13, .98], [.25, 1.02], [.25, 1.07], [.15, 1.1],
+      [.17, 1.2], [.23, 1.38], [.12, 1.43], [.07, 1.46], [0, 1.46]], seg), box(.075, .3, .075, 0, 1.6, 0), box(.22, .075, .075, 0, 1.63, 0)];
   }
-  let best = ranked[0], top = -Infinity;
-  for (const r of ranked) {
-    const s = r.s + (Math.random() - 0.5) * 2 * cfg.noise;
-    if (s > top) { top = s; best = r; }
-  }
-  return { move: best.m, depth: reached };
 }
 
-const sqName = s => 'abcdefgh'[s & 7] + ((s >> 4) + 1);
-const moveObj = m => ({ from: sqName(m & 127), to: sqName((m >> 7) & 127), promotion: ((m >> 14) & 7) ? 'pnbrqk'[((m >> 14) & 7) - 1] : undefined });
+function modernParts(type) {
+  const seg = 48;
+  const cone = (r1, r2, h) => lathe([[0, 0], [r1, 0], [r1, .09], [r1 * .9, .09], [r2, h], [0, h]], seg);
+  switch (type) {
+    case 'p': return [cone(.28, .1, .46), ball(.17, .6, seg)];
+    case 'r': return [lathe([[0, 0], [.3, 0], [.3, .82], [.2, .82], [.2, .72], [0, .72]], seg)];
+    case 'n': {
+      const head = box(.56, .24, .26, .08, .72, 0);
+      const ear = at(new THREE.ConeGeometry(.09, .2, 4), -.14, .93, 0);
+      return [lathe([[0, 0], [.3, 0], [.3, .09], [.19, .09], [.17, .62], [0, .62]], seg), head, ear];
+    }
+    case 'b': return [cone(.29, .09, .72), lathe([[0, .7], [.13, .76], [.18, .9], [.11, 1.05], [0, 1.18]], seg)];
+    case 'q': return [cone(.33, .1, .98), lathe([[0, .98], [.1, .98], [.25, 1.2], [.18, 1.2], [0, 1.14]], seg), ball(.11, 1.28, seg)];
+    case 'k': return [cone(.34, .13, 1.08), lathe([[0, 1.08], [.21, 1.08], [.21, 1.25], [0, 1.25]], seg),
+      box(.09, .34, .09, 0, 1.42, 0), box(.28, .09, .09, 0, 1.45, 0)];
+  }
+}
 
-if (typeof module !== 'undefined') {
-  module.exports = { setFen, generate, make, unmake, think, moveObj };
-} else {
-  onmessage = ({ data }) => {
-    const r = think(data.fen, data.previous, data.level);
-    postMessage({ id: data.id, move: r && moveObj(r.move), depth: r && r.depth });
-  };
+const cache = new Map();
+export function makePiece(type, color, shape, mats) {
+  const key = shape + type;
+  if (!cache.has(key)) cache.set(key, shape === 'modern' ? modernParts(type)
+    : classicParts(type, shape === 'crystal' ? 8 : 48, shape === 'crystal'));
+  let mat = mats[color === 'w' ? 0 : 1];
+  if (shape === 'crystal') {
+    mat.userData.flat ||= Object.assign(mat.clone(), { flatShading: true });
+    mat = mat.userData.flat;
+  }
+  const group = new THREE.Group(), inner = new THREE.Group();
+  for (const geo of cache.get(key)) {
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.castShadow = mesh.receiveShadow = true;
+    inner.add(mesh);
+  }
+  if (type === 'n') inner.rotation.y = color === 'w' ? .5 : -.5; /* ot profili ko'rinib tursin */
+  group.add(inner);
+  group.scale.setScalar(.94);
+  return group;
 }

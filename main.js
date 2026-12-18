@@ -1,190 +1,144 @@
-/* Figuralar, teksturalar va material to'plamlari */
-import * as THREE from 'three';
-
-/* ---------- Protsedural teksturalar ---------- */
-function canvasTex(size, draw) {
-  const c = document.createElement('canvas');
-  c.width = c.height = size;
-  draw(c.getContext('2d'), size);
-  const t = new THREE.CanvasTexture(c);
-  t.colorSpace = THREE.SRGBColorSpace;
-  t.wrapS = t.wrapT = THREE.RepeatWrapping;
-  t.anisotropy = 8;
-  return t;
-}
-function seeded(s) { return () => (s = (s * 16807) % 2147483647) / 2147483647; }
-
-export function woodTexture(base, grain, seed = 7, size = 512) {
-  return canvasTex(size, (g, n) => {
-    const r = seeded(seed);
-    g.fillStyle = base; g.fillRect(0, 0, n, n);
-    g.strokeStyle = grain;
-    for (let i = 0; i < 160; i++) {
-      const x = r() * n, amp = 2 + r() * 9, f = 1 + (r() * 2 | 0), ph = r() * 6.28;
-      g.globalAlpha = 0.06 + r() * 0.22; g.lineWidth = 0.5 + r() * 3.5;
-      for (const off of [-n, 0, n]) {
-        g.beginPath();
-        for (let y = 0; y <= n; y += 16) g.lineTo(x + off + Math.sin(y / n * 6.283 * f + ph) * amp, y);
-        g.stroke();
-      }
-    }
-    g.globalAlpha = 1;
-  });
-}
-
-export function marbleTexture(base, vein, seed = 11, size = 512) {
-  return canvasTex(size, (g, n) => {
-    const r = seeded(seed);
-    g.fillStyle = base; g.fillRect(0, 0, n, n);
-    for (let i = 0; i < 90; i++) {
-      const x = r() * n, y = r() * n, rad = 20 + r() * 90;
-      const gr = g.createRadialGradient(x, y, 0, x, y, rad);
-      gr.addColorStop(0, vein); gr.addColorStop(1, 'rgba(0,0,0,0)');
-      g.globalAlpha = 0.07; g.fillStyle = gr; g.fillRect(x - rad, y - rad, rad * 2, rad * 2);
-    }
-    g.strokeStyle = vein;
-    for (let i = 0; i < 26; i++) {
-      let x = r() * n, y = r() * n, a = r() * 6.28;
-      g.globalAlpha = 0.12 + r() * 0.35; g.lineWidth = 0.4 + r() * 1.8;
-      g.beginPath(); g.moveTo(x, y);
-      for (let s = 0; s < 40; s++) { a += (r() - 0.5) * 0.9; x += Math.cos(a) * 9; y += Math.sin(a) * 9; g.lineTo(x, y); }
-      g.stroke();
-    }
-    g.globalAlpha = 1;
-  });
-}
-
-/* ---------- Figura materiallari ---------- */
-const phys = o => new THREE.MeshPhysicalMaterial(o);
-export const MATERIALS = {
-  wood: { name: "Yog'och", make: () => [
-    phys({ map: woodTexture('#e9c68d', '#a8753c', 3), roughness: 0.34, clearcoat: 0.7, clearcoatRoughness: 0.25 }),
-    phys({ map: woodTexture('#6a3a21', '#2a1208', 5), roughness: 0.32, clearcoat: 0.8, clearcoatRoughness: 0.2 })] },
-  marble: { name: 'Marmar', make: () => [
-    phys({ map: marbleTexture('#eeeae1', '#8d8a86', 21), roughness: 0.18, clearcoat: 1 }),
-    phys({ map: marbleTexture('#23262b', '#aeb6bd', 33), roughness: 0.18, clearcoat: 1 })] },
-  metal: { name: 'Oltin va kumush', make: () => [
-    phys({ color: 0xe6e9ee, metalness: 1, roughness: 0.22 }),
-    phys({ color: 0xd9a441, metalness: 1, roughness: 0.25 })] },
-  glass: { name: 'Shisha', make: () => [
-    phys({ color: 0xdff6ff, roughness: 0.04, metalness: 0.1, transparent: true, opacity: 0.58, clearcoat: 1, envMapIntensity: 2 }),
-    phys({ color: 0x1d6fa8, roughness: 0.04, metalness: 0.2, transparent: true, opacity: 0.82, clearcoat: 1, envMapIntensity: 1.6 })] },
-  lacquer: { name: 'Fil suyagi va qizil lak', make: () => [
-    phys({ color: 0xf3ead3, roughness: 0.25, clearcoat: 1, clearcoatRoughness: 0.1 }),
-    phys({ color: 0x8e1722, roughness: 0.22, clearcoat: 1, clearcoatRoughness: 0.08 })] }
+/* Argumentlar (perks): o'yin boshida boshlang'ich pozitsiyani o'zgartiradi. Har bir o'yinchida MAX_SLOTS slot bor,
+   kuchliroq argument ko'proq slot egallaydi. Tasodifiy tanlovlar o'yin identifikatoriga bog'liq (deterministik),
+   shuning uchun ikkala brauzer aynan bir xil pozitsiyani quradi. */
+export const MAX_SLOTS = 3;
+export const PERK_GROUPS = [
+  ['add', "Qo'shish: 3-qatorga, tasodifiy katakka"],
+  ['remove', "Raqibdan olib tashlash: tasodifiy figura"],
+  ['convert', 'Almashtirish: faqat bittasini tanlash mumkin']
+];
+export const PERKS = {
+  ap1: { group: 'add', cost: 1, label: '+♟', name: '+1 piyoda', add: ['p', 1] },
+  ap2: { group: 'add', cost: 2, label: '+♟♟', name: '+2 piyoda', add: ['p', 2] },
+  ap3: { group: 'add', cost: 3, label: '+♟♟♟', name: '+3 piyoda', add: ['p', 3] },
+  an: { group: 'add', cost: 2, label: '+♞', name: '+1 ot', add: ['n', 1] },
+  ab: { group: 'add', cost: 2, label: '+♝', name: '+1 fil', add: ['b', 1] },
+  ar: { group: 'add', cost: 3, label: '+♜', name: '+1 rux', add: ['r', 1] },
+  rp1: { group: 'remove', cost: 1, label: '−♟', name: 'Raqibdan 1 piyoda', take: ['p', 1] },
+  rp2: { group: 'remove', cost: 2, label: '−♟♟', name: 'Raqibdan 2 piyoda', take: ['p', 2] },
+  rp3: { group: 'remove', cost: 3, label: '−♟♟♟', name: 'Raqibdan 3 piyoda', take: ['p', 3] },
+  rn: { group: 'remove', cost: 2, label: '−♞', name: 'Raqibdan 1 ot', take: ['n', 1] },
+  rb: { group: 'remove', cost: 2, label: '−♝', name: 'Raqibdan 1 fil', take: ['b', 1] },
+  rr: { group: 'remove', cost: 3, label: '−♜', name: 'Raqibdan 1 rux', take: ['r', 1] },
+  bn: { group: 'convert', cost: 1, label: '♝→♞', name: '4 ta ot: fillar otga aylanadi' },
+  nb: { group: 'convert', cost: 1, label: '♞→♝', name: '4 ta fil: otlar filga aylanadi' },
+  nr: { group: 'convert', cost: 2, label: '♞→♜', name: 'Bitta ot ruxga aylanadi' },
+  pn: { group: 'convert', cost: 3, label: '♟→♞', name: 'Chetki piyodalar (a, h) otga aylanadi' },
+  rq: { group: 'convert', cost: 3, label: '♜→♛', name: 'Bitta rux farzinga aylanadi' }
 };
+export const perkCost = ids => ids.reduce((s, id) => s + PERKS[id].cost, 0);
 
-/* ---------- Figura shakllari ---------- */
-export const SHAPES = { classic: 'Klassik (Staunton)', modern: 'Zamonaviy', crystal: 'Kristall (qirrali)' };
-
-/* Profil nuqtalari [radius, balandlik]; takrorlangan nuqta o'tkir qirra beradi */
-function lathe(pts, seg) {
-  const v = [];
-  pts.forEach(([x, y], i) => {
-    v.push(new THREE.Vector2(x, y));
-    if (i > 0 && i < pts.length - 1) {
-      const [ax, ay] = pts[i - 1], [bx, by] = pts[i + 1];
-      const d = Math.atan2(y - ay, x - ax) - Math.atan2(by - y, bx - x);
-      if (Math.abs(Math.atan2(Math.sin(d), Math.cos(d))) > 0.7) v.push(new THREE.Vector2(x, y));
-    }
-  });
-  return new THREE.LatheGeometry(v, seg);
+/* Noma'lum, takroriy yoki ruxsat etilganidan ko'p tanlangan ro'yxat butunlay bekor qilinadi (ikkala tomonda bir xil) */
+export function cleanPerks(list) {
+  if (!Array.isArray(list)) return [];
+  const ids = [...new Set(list.filter(id => typeof id === 'string' && Object.hasOwn(PERKS, id)))];
+  if (perkCost(ids) > MAX_SLOTS || ids.filter(id => PERKS[id].group === 'convert').length > 1) return [];
+  return Object.keys(PERKS).filter(id => ids.includes(id));
 }
-const BASE = r => [[0, 0], [r, 0], [r, .07], [r * .93, .1], [r * .97, .14], [r * .88, .18], [r * .7, .2]];
-const at = (g, x, y, z) => { g.translate(x, y, z); return g; };
-const ball = (r, y, seg) => at(new THREE.SphereGeometry(r, seg, Math.max(6, seg >> 1)), 0, y, 0);
-const box = (w, h, d, x, y, z) => at(new THREE.BoxGeometry(w, h, d), x, y, z);
 
-function horseHead(angular) {
-  const s = new THREE.Shape();
-  s.moveTo(-.22, 0);
-  if (angular) {
-    [[.2, 0], [.14, .2], [.08, .3], [.34, .26], [.4, .36], [.15, .62], [.04, .8], [-.04, .66], [-.2, .54], [-.27, .3]]
-      .forEach(([x, y]) => s.lineTo(x, y));
-  } else {
-    s.lineTo(.2, 0);
-    s.bezierCurveTo(.21, .13, .11, .2, .08, .31);
-    s.bezierCurveTo(.16, .34, .23, .27, .33, .24);
-    s.quadraticCurveTo(.42, .25, .40, .36);
-    s.bezierCurveTo(.34, .47, .24, .55, .15, .64);
-    s.lineTo(.07, .7); s.lineTo(.03, .83); s.lineTo(-.05, .69);
-    s.bezierCurveTo(-.2, .63, -.3, .47, -.29, .3);
-    s.bezierCurveTo(-.29, .17, -.27, .09, -.22, 0);
+const STANDARD = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
+
+function rng(text) {
+  let h = 2166136261;
+  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 16777619);
+  let a = h >>> 0;
+  return () => {
+    a = (a + 0x6D2B79F5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function standardBoard() {
+  const back = 'RNBQKBNR';
+  return [[...back], Array(8).fill('P'), ...Array.from({ length: 4 }, () => Array(8).fill('')),
+    Array(8).fill('p'), [...back.toLowerCase()]];
+}
+const cased = (c, ch) => (c === 'w' ? ch.toUpperCase() : ch.toLowerCase());
+function find(b, piece) {
+  const out = [];
+  for (let r = 0; r < 8; r++) for (let f = 0; f < 8; f++) if (b[r][f] === piece) out.push([r, f]);
+  return out;
+}
+const pick = (list, rnd) => list[Math.floor(rnd() * list.length)];
+
+function convert(b, c, id, rnd) {
+  const P = ch => cased(c, ch);
+  const swap = (from, to) => { for (const [r, f] of find(b, P(from))) b[r][f] = P(to); };
+  if (id === 'bn') swap('b', 'n');
+  else if (id === 'nb') swap('n', 'b');
+  else if (id === 'pn') { for (const f of [0, 7]) if (b[c === 'w' ? 1 : 6][f] === P('p')) b[c === 'w' ? 1 : 6][f] = P('n'); }
+  else {
+    const [from, to] = id === 'rq' ? ['r', 'q'] : ['n', 'r'];
+    const list = find(b, P(from));
+    if (list.length) { const [r, f] = pick(list, rnd); b[r][f] = P(to); }
   }
-  const g = new THREE.ExtrudeGeometry(s, { depth: .14, bevelEnabled: true, bevelThickness: .075, bevelSize: .045,
-    bevelSegments: angular ? 1 : 5, curveSegments: angular ? 1 : 16 });
-  g.translate(0, 0, -.07);
-  return g;
 }
-
-function classicParts(type, seg, angular) {
-  switch (type) {
-    case 'p': return [lathe([...BASE(.31), [.19, .26], [.12, .4], [.1, .52], [.19, .55], [.19, .59], [.09, .62], [0, .62]], seg), ball(.165, .75, seg)];
-    case 'r': {
-      const parts = [lathe([...BASE(.35), [.25, .27], [.2, .45], [.19, .65], [.26, .7], [.27, .74], [.27, .86], [.18, .86], [.18, .81], [0, .81]], seg)];
-      for (let i = 0; i < 6; i++) {
-        const sh = new THREE.Shape(), a0 = i * Math.PI / 3, a1 = a0 + Math.PI / 5;
-        sh.absarc(0, 0, .27, a0, a1, false);
-        sh.absarc(0, 0, .18, a1, a0, true);
-        const m = new THREE.ExtrudeGeometry(sh, { depth: .11, bevelEnabled: false, curveSegments: 6 });
-        m.rotateX(-Math.PI / 2);
-        parts.push(at(m, 0, .855, 0));
-      }
-      return parts;
-    }
-    case 'n': return [lathe([...BASE(.34), [.26, .24], [.25, .29], [0, .29]], seg), at(horseHead(angular), -.02, .28, 0)];
-    case 'b': return [lathe([...BASE(.33), [.2, .28], [.11, .5], [.1, .68], [.2, .72], [.2, .76], [.11, .79],
-      [.15, .86], [.18, .95], [.15, 1.06], [.08, 1.15], [0, 1.18]], seg), ball(.065, 1.22, seg)];
-    case 'q': {
-      const parts = [lathe([...BASE(.38), [.24, .3], [.13, .6], [.11, .92], [.23, .96], [.23, 1], [.13, 1.03], [.15, 1.12],
-        [.24, 1.32], [.19, 1.32], [.12, 1.27], [0, 1.27]], seg), ball(.11, 1.31, seg), ball(.055, 1.45, seg)];
-      for (let i = 0; i < 9; i++) {
-        const a = i / 9 * Math.PI * 2;
-        parts.push(at(new THREE.SphereGeometry(.042, 10, 8), Math.cos(a) * .215, 1.34, Math.sin(a) * .215));
-      }
-      return parts;
-    }
-    case 'k': return [lathe([...BASE(.39), [.25, .3], [.15, .62], [.13, .98], [.25, 1.02], [.25, 1.07], [.15, 1.1],
-      [.17, 1.2], [.23, 1.38], [.12, 1.43], [.07, 1.46], [0, 1.46]], seg), box(.075, .3, .075, 0, 1.6, 0), box(.22, .075, .075, 0, 1.63, 0)];
+function take(b, c, kind, n, rnd) {
+  for (let i = 0; i < n; i++) {
+    const list = find(b, cased(c, kind));
+    if (!list.length) return;
+    const [r, f] = pick(list, rnd);
+    b[r][f] = '';
+  }
+}
+function add(b, c, kind, n, rnd) {
+  const r = c === 'w' ? 2 : 5;
+  for (let i = 0; i < n; i++) {
+    const free = [0, 1, 2, 3, 4, 5, 6, 7].filter(f => !b[r][f]);
+    if (free.length) b[r][pick(free, rnd)] = cased(c, kind);
   }
 }
 
-function modernParts(type) {
-  const seg = 48;
-  const cone = (r1, r2, h) => lathe([[0, 0], [r1, 0], [r1, .09], [r1 * .9, .09], [r2, h], [0, h]], seg);
-  switch (type) {
-    case 'p': return [cone(.28, .1, .46), ball(.17, .6, seg)];
-    case 'r': return [lathe([[0, 0], [.3, 0], [.3, .82], [.2, .82], [.2, .72], [0, .72]], seg)];
-    case 'n': {
-      const head = box(.56, .24, .26, .08, .72, 0);
-      const ear = at(new THREE.ConeGeometry(.09, .2, 4), -.14, .93, 0);
-      return [lathe([[0, 0], [.3, 0], [.3, .09], [.19, .09], [.17, .62], [0, .62]], seg), head, ear];
+const KNIGHT = [[1, 2], [2, 1], [-1, 2], [-2, 1], [1, -2], [2, -1], [-1, -2], [-2, -1]];
+const RAYS = [[1, 0, 'rq'], [-1, 0, 'rq'], [0, 1, 'rq'], [0, -1, 'rq'], [1, 1, 'bq'], [1, -1, 'bq'], [-1, 1, 'bq'], [-1, -1, 'bq']];
+function attacked(b, r, f, by) {
+  const at = (rr, ff) => (rr >= 0 && rr < 8 && ff >= 0 && ff < 8 ? b[rr][ff] : '');
+  const is = (ch, kinds) => ch && (ch === ch.toUpperCase() ? 'w' : 'b') === by && kinds.includes(ch.toLowerCase());
+  const pr = by === 'w' ? r - 1 : r + 1;
+  if (is(at(pr, f - 1), 'p') || is(at(pr, f + 1), 'p')) return true;
+  for (const [dr, df] of KNIGHT) if (is(at(r + dr, f + df), 'n')) return true;
+  for (let dr = -1; dr <= 1; dr++) for (let df = -1; df <= 1; df++) if ((dr || df) && is(at(r + dr, f + df), 'k')) return true;
+  for (const [dr, df, kinds] of RAYS) {
+    for (let rr = r + dr, ff = f + df; rr >= 0 && rr < 8 && ff >= 0 && ff < 8; rr += dr, ff += df) {
+      if (b[rr][ff]) { if (is(b[rr][ff], kinds)) return true; break; }
     }
-    case 'b': return [cone(.29, .09, .72), lathe([[0, .7], [.13, .76], [.18, .9], [.11, 1.05], [0, 1.18]], seg)];
-    case 'q': return [cone(.33, .1, .98), lathe([[0, .98], [.1, .98], [.25, 1.2], [.18, 1.2], [0, 1.14]], seg), ball(.11, 1.28, seg)];
-    case 'k': return [cone(.34, .13, 1.08), lathe([[0, 1.08], [.21, 1.08], [.21, 1.25], [0, 1.25]], seg),
-      box(.09, .34, .09, 0, 1.42, 0), box(.28, .09, .09, 0, 1.45, 0)];
   }
+  return false;
+}
+const safeKings = b => ['w', 'b'].every(c => {
+  const [k] = find(b, cased(c, 'k'));
+  return k && !attacked(b, k[0], k[1], c === 'w' ? 'b' : 'w');
+});
+
+function toFen(b) {
+  const rows = [];
+  for (let r = 7; r >= 0; r--) {
+    let s = '', empty = 0;
+    for (let f = 0; f < 8; f++) {
+      if (!b[r][f]) empty++;
+      else { if (empty) { s += empty; empty = 0; } s += b[r][f]; }
+    }
+    rows.push(s + (empty || ''));
+  }
+  let cs = '';
+  if (b[0][4] === 'K') { if (b[0][7] === 'R') cs += 'K'; if (b[0][0] === 'R') cs += 'Q'; }
+  if (b[7][4] === 'k') { if (b[7][7] === 'r') cs += 'k'; if (b[7][0] === 'r') cs += 'q'; }
+  return `${rows.join('/')} w ${cs || '-'} - 0 1`;
 }
 
-const cache = new Map();
-export function makePiece(type, color, shape, mats) {
-  const key = shape + type;
-  if (!cache.has(key)) cache.set(key, shape === 'modern' ? modernParts(type)
-    : classicParts(type, shape === 'crystal' ? 8 : 48, shape === 'crystal'));
-  let mat = mats[color === 'w' ? 0 : 1];
-  if (shape === 'crystal') {
-    mat.userData.flat ||= Object.assign(mat.clone(), { flatShading: true });
-    mat = mat.userData.flat;
+/* Boshlang'ich FEN. Birinchi yurish har doim oqniki. Pozitsiya noqonuniy chiqsa (masalan, shoh darrov shah ostida),
+   boshqa tasodifiy variant sinaladi; hech biri yaramasa, oddiy pozitsiya qaytariladi. */
+export function buildStart(seed, perksWhite, perksBlack) {
+  const perks = { w: cleanPerks(perksWhite), b: cleanPerks(perksBlack) };
+  if (!perks.w.length && !perks.b.length) return STANDARD;
+  for (let attempt = 0; attempt < 60; attempt++) {
+    const rnd = rng(`${seed}:${attempt}`), b = standardBoard();
+    for (const c of ['w', 'b']) for (const id of perks[c]) if (PERKS[id].group === 'convert') convert(b, c, id, rnd);
+    for (const c of ['w', 'b']) for (const id of perks[c === 'w' ? 'b' : 'w']) if (PERKS[id].take) take(b, c, ...PERKS[id].take, rnd);
+    for (const c of ['w', 'b']) for (const id of perks[c]) if (PERKS[id].add) add(b, c, ...PERKS[id].add, rnd);
+    if (safeKings(b)) return toFen(b);
   }
-  const group = new THREE.Group(), inner = new THREE.Group();
-  for (const geo of cache.get(key)) {
-    const mesh = new THREE.Mesh(geo, mat);
-    mesh.castShadow = mesh.receiveShadow = true;
-    inner.add(mesh);
-  }
-  if (type === 'n') inner.rotation.y = color === 'w' ? .5 : -.5; /* ot profili ko'rinib tursin */
-  group.add(inner);
-  group.scale.setScalar(.94);
-  return group;
+  return STANDARD;
 }

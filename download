@@ -4,7 +4,7 @@
    Presence maydonlari: n ism, tc vaqt nazorati, s qidiruv boshlangan vaqt, g taklif/o'yin,
    pl o'yin identifikatori, mv yurishlar, t soatlar, c chat, end tugash sababi, dec rad etilgan taklif. */
 
-const KEYS = ['n', 'tc', 's', 'g', 'pl', 'mv', 't', 'end', 'c', 'dec'];
+const KEYS = ['n', 'tc', 'pk', 's', 'g', 'pl', 'mv', 't', 'end', 'c', 'dec'];
 
 async function openTransport(onPeers, onDown) {
   if (window.claude?.use) {
@@ -47,7 +47,7 @@ async function openTransport(onPeers, onDown) {
        onChat(text), onEnd('resign'|'time'|'left'|'down') */
 export function createOnline(cb) {
   let net = null, peers = [], state = 'idle', game = null, name = '', tc = '10+0', since = 0, offeredAt = 0, lostAt = 0;
-  let timer = 0, run = 0, notice = '', seen = 0, chatSeq = 0, chats = [];
+  let timer = 0, run = 0, notice = '', seen = 0, chatSeq = 0, chats = [], myPk = [];
   const dismissed = new Set();
   const rid = () => Math.random().toString(36).slice(2, 10);
   const isInvite = (p, me) => p.p.n && p.p.g && p.p.g.opp === me.id && !p.p.g.a && !p.p.pl && !dismissed.has(p.p.g.id);
@@ -55,7 +55,7 @@ export function createOnline(cb) {
   function begin() {
     state = 'playing'; lostAt = 0; seen = 0; chatSeq = 0; chats = [];
     net.set({ s: null, pl: game.id, c: null });
-    cb.onStart({ color: game.color, tc: game.tc, oppName: game.oppName });
+    cb.onStart({ id: game.id, color: game.color, tc: game.tc, oppName: game.oppName, mine: game.myPk, theirs: game.oppPk });
   }
   function backToLobby(why) {
     state = 'lobby'; game = null; notice = why;
@@ -63,8 +63,8 @@ export function createOnline(cb) {
     step();
   }
   function accept(p) {
-    game = { id: p.p.g.id, opp: p.id, oppName: p.p.n, color: p.p.g.hw ? 'b' : 'w', tc: p.p.g.tc };
-    net.set({ s: null, g: { id: game.id, opp: p.id, a: 1 } });
+    game = { id: p.p.g.id, opp: p.id, oppName: p.p.n, color: p.p.g.hw ? 'b' : 'w', tc: p.p.g.tc, myPk, oppPk: p.p.g.pk };
+    net.set({ s: null, g: { id: game.id, opp: p.id, a: 1, pk: myPk } });
     begin();
   }
   function readChat(opp) {
@@ -83,16 +83,16 @@ export function createOnline(cb) {
     if (state === 'lobby' || state === 'offering') {
       if (state === 'offering') {
         const opp = others.find(p => p.id === game.opp);
-        if (opp?.p.g?.id === game.id && opp.p.g.a) return begin();
+        if (opp?.p.g?.id === game.id && opp.p.g.a) { game.oppPk = opp.p.g.pk; return begin(); }
         if (opp?.p.dec === game.id) return backToLobby('declined');
         if (!opp || (!opp.p.s && opp.p.g?.id !== game.id)) return backToLobby('gone');
         if (Date.now() - offeredAt > 30000) return backToLobby('timeout');
         /* ikkalasi bir vaqtda taklif yuborsa, id kichigining taklifi qoladi */
         if (isInvite(opp, me) && me.id > opp.id) return accept(opp);
       }
-      const players = others.filter(p => p.p.s && p.p.n && !p.p.g).map(p => ({ id: p.id, name: String(p.p.n), tc: String(p.p.tc || '') }))
+      const players = others.filter(p => p.p.s && p.p.n && !p.p.g).map(p => ({ id: p.id, name: String(p.p.n), tc: String(p.p.tc || ''), pk: p.p.pk }))
         .sort((a, b) => a.name.localeCompare(b.name));
-      const invites = others.filter(p => isInvite(p, me)).map(p => ({ id: p.p.g.id, name: String(p.p.n), tc: String(p.p.g.tc || '') }));
+      const invites = others.filter(p => isInvite(p, me)).map(p => ({ id: p.p.g.id, name: String(p.p.n), tc: String(p.p.g.tc || ''), pk: p.p.g.pk }));
       cb.onLobby({ players, invites, offering: state === 'offering' ? { name: game.oppName } : null, notice });
       return;
     }
@@ -113,14 +113,14 @@ export function createOnline(cb) {
   }
 
   return {
-    async start(n, t) {
+    async start(n, t, pk) {
       this.stop();
       const mine = ++run;
       const transport = await openTransport(list => { peers = list; step(); }, () => { if (mine === run) { this.stop(); cb.onEnd('down'); } });
       if (mine !== run) { transport?.close(); return true; }
       if (!transport) return false;
-      net = transport; name = n; tc = t; since = Date.now(); notice = ''; state = 'lobby'; dismissed.clear();
-      net.set({ n: name, tc, s: since, g: null, pl: null, mv: null, t: null, end: null, c: null, dec: null });
+      net = transport; name = n; tc = t; myPk = Array.isArray(pk) ? pk : []; since = Date.now(); notice = ''; state = 'lobby'; dismissed.clear();
+      net.set({ n: name, tc, pk: myPk, s: since, g: null, pl: null, mv: null, t: null, end: null, c: null, dec: null });
       timer = setInterval(step, 1000);
       return true;
     },
@@ -128,9 +128,9 @@ export function createOnline(cb) {
       const p = peers.find(x => x.id === peerId);
       if (state !== 'lobby' || !p) return;
       const hw = Math.random() < .5;
-      game = { id: rid(), opp: peerId, oppName: String(p.p.n), color: hw ? 'w' : 'b', tc: String(p.p.tc || tc) };
+      game = { id: rid(), opp: peerId, oppName: String(p.p.n), color: hw ? 'w' : 'b', tc: String(p.p.tc || tc), myPk };
       state = 'offering'; offeredAt = Date.now(); notice = '';
-      net.set({ s: null, g: { id: game.id, opp: peerId, hw, tc: game.tc } });
+      net.set({ s: null, g: { id: game.id, opp: peerId, hw, tc: game.tc, pk: myPk } });
       step();
     },
     accept(offerId) {

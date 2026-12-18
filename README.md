@@ -8,6 +8,11 @@ Internet orqali: loyihani Node.js qo'llaydigan hostingga joylang (PORT o'zgaruvc
 Onlayn o'yin: ism kiriting, vaqt nazoratini tanlang, qidirayotganlar ro'yxatidan raqibni tanlab taklif yuboring.
 Raqib qabul qilsa o'yin boshlanadi (soat va chat bilan). Vaqt nazorati: raqibning tanlovi qo'llanadi.
 
+## Argumentlar (faqat onlayn o'yinda)
+Qidiruvdan oldin 3 slotgacha argument tanlanadi; kuchliroq argument ko'proq slot oladi.
+Qo'shish (+piyoda, +ot, +fil, +rux, 3-qatorga tasodifiy katakka), raqibdan olib tashlash, va almashtirish (fillar otga, otlar filga va h.k.).
+Katalog va narxlar: `js/perks.js` (`PERKS`). Tasodifiy tanlov o'yin identifikatoriga bog'liq, shuning uchun ikki tomonda pozitsiya bir xil.
+
 ## Faqat AI bilan
 `dist/shaxmat3d.html` faylini brauzerda oching (internet kerak: kutubxonalar CDN dan).
 
