@@ -2,7 +2,7 @@
 node_modules/
 
 # Generated build files
-dist/
+# dist/
 
 # Environment variables and secrets
 .env
