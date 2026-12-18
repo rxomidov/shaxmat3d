@@ -1,12 +1,18 @@
 /* Onlayn o'yin serveri:  npm install  &&  npm start  ->  http://localhost:8080 */
 const http = require('http'), fs = require('fs'), path = require('path');
 const { WebSocketServer } = require('ws');
-const page = path.join(__dirname, 'dist', 'shaxmat3d.html');
+/* Sahifa: avval loyiha ildizidagi shaxmat3d.html, bo'lmasa dist/ ichidagisi */
+const candidates = [path.join(__dirname, 'shaxmat3d.html'), path.join(__dirname, 'dist', 'shaxmat3d.html')];
+const page = candidates.find(f => fs.existsSync(f));
+if (!page) { console.error("shaxmat3d.html topilmadi. Avval 'python3 build.py' ni ishga tushiring va faylni repoga qo'shing."); process.exit(1); }
+const html = fs.readFileSync(page);
 
 const server = http.createServer((req, res) => {
-  if (req.url.split('?')[0] !== '/') { res.writeHead(404); return res.end('Topilmadi'); }
+  const url = req.url.split('?')[0];
+  if (url === '/health') { res.writeHead(200); return res.end('ok'); }
+  if (url !== '/') { res.writeHead(404); return res.end('Topilmadi'); }
   res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-  fs.createReadStream(page).pipe(res);
+  res.end(html);
 });
 
 const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 8192 });
